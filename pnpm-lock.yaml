@@ -128,9 +128,6 @@ importers:
       '@types/node':
         specifier: ^25.9.1
         version: 25.9.6
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
       lint-staged:
         specifier: ^17.5.1
         version: 17.5.1
