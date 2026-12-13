@@ -5,11 +5,11 @@
 // differently — silently, and only a Run then cannot find its configuration
 // (#78).
 //
-// The entry points (`src/core/main.ts`, `src/core/check-run.ts`) resolve exactly one
-// root with `resolveAppRoot`, and everything below them receives it: the
-// configuration reads take it as a parameter.
+// The entry points (`src/interfaces/cli/main.ts`, `src/interfaces/cli/check-run.ts`)
+// resolve exactly one root with `resolveAppRoot`, and everything below them
+// receives it: the configuration reads take it as a parameter.
 //
-// A source run (`tsx src/core/main.ts`) runs at the repository root, so the entry
+// A source run (`pnpm wallpaper run`) runs at the repository root, so the entry
 // point's explicit fallback — the process's working directory — is the root
 // itself, with no environment variable set.
 //

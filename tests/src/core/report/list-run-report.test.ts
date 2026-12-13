@@ -1,7 +1,7 @@
 // ── The Run report a list-driven Run writes, and the one it used to ──
 //
 // The ticket's acceptance is that the report's shape, the three-state verdict
-// and `check-run`'s exit codes do not change while Discovery stops being a
+// and the check command's exit codes do not change while Discovery stops being a
 // browser crawl. `src/core/discovery/discovery.ts` re-points the report's capture
 // fields at the list; this test drives the whole contract across the seam:
 // Discovery → buildRunReport → the Run log line → parseRunReport → assessRun.
@@ -112,7 +112,7 @@ function fixtureLog(name: string): string {
   return fs.readFileSync(path.join(FIXTURES, name), 'utf8')
 }
 
-/** A report as the Run log carries it, read back the way `check-run` reads it. */
+/** A report as the Run log carries it, read back the way the check command reads it. */
 function roundTrip(report: ReturnType<typeof buildRunReport>) {
   return parseRunReport(JSON.stringify(report))
 }

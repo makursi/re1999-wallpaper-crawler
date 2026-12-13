@@ -48,6 +48,17 @@ export interface GallerySnapshot {
   diskFiles: readonly string[]
 }
 
+/**
+ * The Gallery state's storage, injected. The rule never opens the file; the
+ * composition root binds this to `src/infrastructure/storage/gallery-state-file.ts`
+ * and the path the layout gives it, so a Run's orchestration can read and write
+ * the record without owning the mechanism.
+ */
+export interface GalleryStateStore {
+  read: () => GalleryState | null
+  write: (state: GalleryState) => void
+}
+
 /** Compare the official list with the mirror and remember the ids for the next Run. */
 export function mergeGalleryStats(
   previous: GalleryState | null,
