@@ -15,14 +15,52 @@
 //     evidence that the Run failed;
 //   - "not checked" (`null` Mirror gap, `null` Site asset check) is never folded
 //     into "clean".
+//
+// It reads both report shapes. #161 retired the report's sediment from the
+// writer — the four always-zero Discovery counters, `coverage`, the Site asset
+// section and the leak check — and this reader still accepts a log written
+// before that, so the history stays readable. An old log keeps the retired keys
+// it wrote; a report without them reads them as the retirement means: no leak
+// and no dropped Site asset, never "not checked" (only a `null` is that). The
+// verdict is three-state either way, and a defect an old log carries is still a
+// defect.
 
 import { z } from 'zod'
 
 import type { GalleryState } from '../gallery/gallery-state.js'
-import type { RunReport } from './report.js'
+import type { DiscoveryStats, RunReport } from './report.js'
 
-/** The Run report's defect block, as `type: run_report` writes it. */
-export type RunDefects = RunReport['defects']
+/** The Discovery counters and `coverage` #161 retired: only an older log has them. */
+export interface RetiredDiscoveryStats {
+  stableRounds?: number
+  totalIdleSec?: number
+  domCount?: number
+  thumbnailsClicked?: number
+  coverage?: number | null
+}
+
+/**
+ * The Run report's defect block as a log may carry it: `type: run_report`'s
+ * block, plus the leak check #161 retired, which an older log still writes.
+ */
+export type RunDefects = RunReport['defects'] & {
+  /** Absent in a report written after #161; an absent leak is "no leak". */
+  discoveryLeak?: { count: number; urls: string[] }
+}
+
+/**
+ * A Run report as a Run log carries it: the current writer's shape plus the keys
+ * an older log still has (#161). The retired keys are optional because a new
+ * report does not write them; their absence reads as the retirement says — no
+ * leak and no Site asset section — never as "not checked", which stays the
+ * meaning of the `null`s the writer still writes.
+ */
+export type ParsedRunReport = Omit<RunReport, 'discovery' | 'defects'> & {
+  discovery: DiscoveryStats & RetiredDiscoveryStats
+  defects: RunDefects
+  /** The Site asset section the writer stopped emitting in #161. */
+  siteAssets?: { count: number; urls: string[] }
+}
 
 export type VerdictState = 'clean' | 'explained' | 'defect'
 
@@ -66,19 +104,22 @@ export type FileProbe = (filename: string) => boolean
 // record the log carried. Every field that can be `null` in the contract stays
 // nullable — a `null` that silently became `0` would turn "not checked" into
 // "clean". The report is written by this repo, so the check guards against a
-// truncated or foreign record, not an adversary.
+// truncated or foreign record, not an adversary. The retired keys are optional
+// because both shapes must read: a log written before #161 carries them, a
+// report written after it does not.
 const gapSchema = z.object({ count: z.number().int(), files: z.array(z.string()) })
 
 const discoverySchema = z.object({
   converged: z.boolean(),
-  stableRounds: z.number().int(),
-  totalIdleSec: z.number(),
   networkCount: z.number().int(),
-  domCount: z.number().int(),
   combinedCount: z.number().int(),
-  thumbnailsClicked: z.number().int(),
   discoveryDurationMs: z.number(),
-  coverage: z.number().nullable(),
+  // #161 retired these; an older log keeps them, a new report omits them.
+  stableRounds: z.number().int().optional(),
+  totalIdleSec: z.number().optional(),
+  domCount: z.number().int().optional(),
+  thumbnailsClicked: z.number().int().optional(),
+  coverage: z.number().nullable().optional(),
 })
 
 const failureSchema = z.object({
@@ -116,7 +157,7 @@ const galleryStatsSchema = z.object({
 })
 
 const defectsSchema = z.object({
-  discoveryLeak: z.object({ count: z.number().int(), urls: z.array(z.string()) }),
+  discoveryLeak: z.object({ count: z.number().int(), urls: z.array(z.string()) }).optional(),
   nonConverged: z.boolean(),
   emptyResult: z.boolean(),
   persistentFailures: z.number().int(),
@@ -133,7 +174,7 @@ const defectsSchema = z.object({
 // required field the schema does not carry — measured by adding one to
 // `DiscoveryStats`, which fails right here with TS2322. Do not drop it for a
 // bare `z.object`.
-const reportSchema: z.ZodType<RunReport> = z
+const reportSchema: z.ZodType<ParsedRunReport> = z
   .object({
     type: z.literal('run_report'),
     runId: z.string(),
@@ -143,7 +184,8 @@ const reportSchema: z.ZodType<RunReport> = z
     discovery: discoverySchema,
     download: downloadSchema,
     gallery: galleryStatsSchema,
-    siteAssets: z.object({ count: z.number().int(), urls: z.array(z.string()) }),
+    // #161 retired the Site asset section; an older log still carries it.
+    siteAssets: z.object({ count: z.number().int(), urls: z.array(z.string()) }).optional(),
     defects: defectsSchema,
     failures: z.array(failureSchema),
   })
@@ -170,14 +212,15 @@ function runReportLines(logText: string): string[] {
  *
  * `null` covers more than one case, so the caller must not read it as "there is
  * no report": it also means a record this command's schema refuses — an older
- * Run contract, since `logs/` holds reports from before `discovery.coverage`,
- * the Mirror gap and the Site asset check existed — and a log cut off mid-write.
- * `runReportRecordPresent` carries the fact `null` cannot. The report is one
- * record among many and is not assumed to be the last line: a line that is not
- * parseable JSON is skipped, so a log truncated at the end still yields the
- * report that precedes it.
+ * Run contract, since `logs/` holds reports from before the Mirror gap and the
+ * Site asset check existed — and a log cut off mid-write. A report written
+ * before #161 is *not* refused: the keys it retired are optional here, so both
+ * shapes read. `runReportRecordPresent` carries the fact `null` cannot. The
+ * report is one record among many and is not assumed to be the last line: a
+ * line that is not parseable JSON is skipped, so a log truncated at the end
+ * still yields the report that precedes it.
  */
-export function parseRunReport(logText: string): RunReport | null {
+export function parseRunReport(logText: string): ParsedRunReport | null {
   for (const line of runReportLines(logText)) {
     let parsed: unknown
     try {
@@ -260,9 +303,18 @@ function unexplainedDefects(defects: RunDefects, siteAssetUrls: readonly string[
   if (defects.mirrorGap === null) found.push('mirrorGap: not checked')
   else if (defects.mirrorGap.missing > 0) found.push('mirrorGap: missing')
   // A leak is routine only as a whole, so a partly-accounted leak is a defect.
-  if (defects.discoveryLeak.urls.length > 0 && !leakAccountedFor(defects, siteAssetUrls))
+  if (leakedUrlsOf(defects).length > 0 && !leakAccountedFor(defects, siteAssetUrls))
     found.push('discoveryLeak')
   return found
+}
+
+/**
+ * The leaked URLs a report carries. An absent leak is "no leak", not "not
+ * checked": #161 stopped writing the key because a Run with no capture had
+ * nothing left to leak, and only a `null` can mean "not checked".
+ */
+function leakedUrlsOf(defects: RunDefects): readonly string[] {
+  return defects.discoveryLeak?.urls ?? []
 }
 
 /**
@@ -271,7 +323,7 @@ function unexplainedDefects(defects: RunDefects, siteAssetUrls: readonly string[
  * leak, which is "no leak", not "an explained one".
  */
 function leakAccountedFor(defects: RunDefects, siteAssetUrls: readonly string[]): boolean {
-  const leaked = defects.discoveryLeak.urls
+  const leaked = leakedUrlsOf(defects)
   return leaked.length > 0 && leaked.every(url => siteAssetUrls.includes(url))
 }
 
@@ -285,7 +337,7 @@ function explainedDefects(
 ): RunExplainedReason[] {
   const named: RunExplainedReason[] = []
   if (leakAccountedFor(defects, siteAssetUrls))
-    named.push({ kind: 'discovery-leak', urls: [...defects.discoveryLeak.urls] })
+    named.push({ kind: 'discovery-leak', urls: [...leakedUrlsOf(defects)] })
   if (defects.mirrorGap !== null && defects.mirrorGap.extra > 0)
     named.push({ kind: 'mirror-gap-extra', count: defects.mirrorGap.extra })
   return named
@@ -304,10 +356,12 @@ function explainedDefects(
  *
  * With no report there is no `runId` to compare, so the Gallery state is matched
  * against `logRunId` instead — without it a lost report cannot be told from a
- * Run that never reached its last step.
+ * Run that never reached its last step. A report written after #161 has no leak
+ * check and no Site asset section, and they read as empty: there is no capture
+ * left to leak from, so absence is "nothing leaked", never "not checked".
  */
 export function assessRun(
-  report: RunReport | null,
+  report: ParsedRunReport | null,
   state: GalleryState | null,
   probe: FileProbe,
   logRunId: string | null = null,
@@ -325,7 +379,7 @@ export function assessRun(
   }
 
   const stateMatchesReport = state === null ? null : state.runId === report.runId
-  const siteAssetUrls = report.siteAssets.urls
+  const siteAssetUrls = report.siteAssets?.urls ?? []
   const explained = explainedDefects(report.defects, siteAssetUrls)
   const missingOnDisk = report.gallery.newFiles.filter(filename => !probe(filename))
   const unexplained = unexplainedDefects(report.defects, siteAssetUrls)

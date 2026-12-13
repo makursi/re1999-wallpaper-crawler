@@ -152,15 +152,19 @@ retries once with the full browser headers (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
 `Sec-Fetch-Site`, `Accept`, `Accept-Language`). No session cookie is sent — the
 CDN answers anonymously, so the retry is the CDN's header policy, not auth.
 
-### The report's shape is a contract, even when a field stops varying
+### The report's shape is the reader's contract, not the writer's
 
-#76 re-pointed the report's capture fields at the list without dropping a key.
-`discovery.coverage` is `1` or `null`, `siteAssets` and `discoveryLeak` are
-always empty, and `siteAssetFalsePositive` is `{count: 0, urls: []}` whenever the
-list was read — **not** `null`, because the run-log reader ties that `null` to
-the Mirror gap's and would refuse every new report. A new report key is declared
-in `src/core/report/report.ts` and read back in `src/core/report/run-log.ts`; a key only
-the writer knows is a field the verdict cannot see.
+#161 stopped the writer emitting every key that could not carry a value: the four
+always-zero Discovery counters, `discovery.coverage`, `siteAssets` and
+`defects.discoveryLeak` are gone from `RunReport`. The reader still accepts a log
+written before it — it keeps the retired keys an old log carries, and an absent
+one reads as empty ("nothing leaked", "nothing dropped"), never as "not checked"
+— because an old Run log must still produce a verdict. `siteAssetFalsePositive`
+is still written, as `{count: 0, urls: []}` whenever the list was read — **not**
+`null`, because the run-log reader ties that `null` to the Mirror gap's and would
+refuse every new report. A new report key is declared in
+`src/core/report/report.ts` and read back in `src/core/report/run-log.ts`; a key
+only the writer knows is a field the verdict cannot see.
 
 ### pnpm 12 refuses just-published versions
 

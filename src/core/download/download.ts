@@ -1,11 +1,19 @@
+// ── Download: the Run's assets become files in the Mirror (#158) ───
+//
+// Download takes the `ImageAsset`s Discovery produced. Each carries the Gallery
+// id, the URL to fetch and the file name the Mirror compares, so the entry's
+// identity stays with it and the file name is not recovered from a URL again.
+// The bytes go to `<destDir>/<filename>`; an existing file is the content-hash
+// skip (same name, same content).
+
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import type { Logger } from 'pino'
 
+import type { ImageAsset } from '../assets/image-asset.js'
 import type { DownloadOutcome } from '../report/report.js'
-import { wallpaperNameOf } from '../wallpaper-url.js'
 
 // ── error carrying an HTTP status ──────────────────────────────────
 
@@ -53,12 +61,6 @@ export interface DownloadSite {
 }
 
 // ── URL utilities ──────────────────────────────────────────────────
-
-export function getFilenameFromUrl(url: string): string {
-  // Same basename the Gallery mirror check compares against, with a fallback
-  // for URLs that carry no name at all.
-  return wallpaperNameOf(url) || 'image'
-}
 
 export function resolveUrl(url: string, base: string): string {
   return new URL(url, base).href
@@ -113,14 +115,18 @@ export async function downloadFile(
 // ── batch download ─────────────────────────────────────────────────
 
 export async function downloadOne(
-  url: string,
+  asset: ImageAsset,
   destDir: string,
   site: DownloadSite,
   _logger: Logger,
   fetchImpl: DownloadFetch,
 ): Promise<DownloadOutcome> {
-  const absUrl = resolveUrl(url, site.baseOrigin)
-  const filename = getFilenameFromUrl(absUrl)
+  const absUrl = resolveUrl(asset.url, site.baseOrigin)
+  // The file name comes from the asset, which Discovery derived with
+  // `wallpaperNameOf` — the name the Mirror's existence check compares. The
+  // fallback covers a URL that carries no name at all, as Download's own
+  // derivation used to.
+  const filename = asset.filename || 'image'
   const dest = path.join(destDir, filename)
 
   if (fs.existsSync(dest)) {
@@ -156,7 +162,7 @@ export async function downloadOne(
 }
 
 export async function downloadBatch(
-  urls: string[],
+  assets: ImageAsset[],
   destDir: string,
   batchSize: number,
   site: DownloadSite,
@@ -164,11 +170,11 @@ export async function downloadBatch(
   fetchImpl: DownloadFetch,
 ): Promise<DownloadOutcome[]> {
   const outcomes: DownloadOutcome[] = []
-  for (let i = 0; i < urls.length; i += batchSize) {
-    const batch = urls.slice(i, i + batchSize)
+  for (let i = 0; i < assets.length; i += batchSize) {
+    const batch = assets.slice(i, i + batchSize)
     const results = await Promise.all(
-      batch.map(async url => {
-        const outcome = await downloadOne(url, destDir, site, logger, fetchImpl)
+      batch.map(async asset => {
+        const outcome = await downloadOne(asset, destDir, site, logger, fetchImpl)
         switch (outcome.kind) {
           case 'ok':
             logger.debug(

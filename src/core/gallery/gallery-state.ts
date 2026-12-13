@@ -1,10 +1,10 @@
 // ── Gallery state: cross-Run memory of the official list ────────────
 //
 // The site's list endpoint is the source of truth for what the gallery holds
-// (see gallery-source.ts). This module keeps the one thing the endpoint cannot
-// answer on its own — which entries the previous Run already saw — and derives
-// the per-Run numbers from it: what is new, and how the local mirror compares
-// to the official list.
+// (see source/re1999/gallery-schema.ts). This module keeps the one thing the
+// endpoint cannot answer on its own — which entries the previous Run already
+// saw — and derives the per-Run numbers from it: what is new, and how the local
+// mirror compares to the official list.
 //
 // This is the rule half. The file it lives in — `images/.gallery-state.json`,
 // next to the mirror it describes, and the tolerance for a missing or superseded
@@ -12,9 +12,9 @@
 // `src/infrastructure/storage/gallery-state-file.ts` (#159). The rule never
 // touches a file, so importing it needs no data directory.
 
+import type { GalleryList } from '../source/re1999/gallery-schema.js'
+import { officialNamesOf } from '../source/re1999/gallery-schema.js'
 import { wallpaperNameOf } from '../wallpaper-url.js'
-import type { GalleryList } from './gallery-source.js'
-import { officialNamesOf } from './gallery-source.js'
 
 export const GALLERY_STATE_VERSION = 1
 

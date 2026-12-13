@@ -7,12 +7,12 @@ import { bootstrapRun, DataLayoutError } from '../application/bootstrap.js'
 import type { DiscoveryResult } from './discovery/discovery.js'
 import { discoverFromList } from './discovery/discovery.js'
 import { downloadBatch } from './download/download.js'
-import type { GalleryList } from './gallery/gallery-source.js'
-import { fetchGalleryList } from './gallery/gallery-source.js'
 import type { GalleryStats } from './gallery/gallery-state.js'
 import { mergeGalleryStats, unavailableGalleryStats } from './gallery/gallery-state.js'
 import type { DownloadOutcome, RunMeta, RunReport } from './report/report.js'
 import { buildRunReport, classifyOutcomes } from './report/report.js'
+import { fetchGalleryList } from './source/re1999/gallery-client.js'
+import type { GalleryList } from './source/re1999/gallery-schema.js'
 import { isWallpaperFile } from './wallpaper-url.js'
 
 // ── helpers ────────────────────────────────────────────────────────
@@ -51,8 +51,8 @@ function errorMessage(err: unknown): string {
 /**
  * Ask the site's own gallery list. It is not a check on a capture any more — it
  * is the Run's Discovery (#76): without it there is nothing to download, and the
- * report says so (`gallerySourceUnavailable`, `coverage: null`) instead of
- * guessing at a URL set.
+ * report says so (`gallerySourceUnavailable`, with the Mirror gap and the Site
+ * asset check left "not checked") instead of guessing at a URL set.
  */
 async function loadGalleryList(logger: Logger, config: LoadedConfig): Promise<GalleryList | null> {
   try {
@@ -110,12 +110,6 @@ function printSummary(logger: Logger, report: RunReport, imagesDir: string): voi
       logger.info(`  Not in the gallery  : ${g.mirror.extraOnDisk.count}`)
     }
   }
-  const coverage = report.discovery.coverage
-  logger.info(
-    `  Discovery coverage  : ${
-      coverage === null ? 'unknown' : `${(coverage * 100).toFixed(1)}% of the gallery list`
-    }`,
-  )
   logger.info('========================================')
 }
 
@@ -230,14 +224,14 @@ async function main(): Promise<void> {
   if (config.notice !== null) logger.info(config.notice)
 
   // 1. Discovery. One unauthenticated request carries the whole gallery, so
-  // every Run starts from the same complete URL set the site lists (#76).
+  // every Run starts from the same complete Wallpaper set the site lists (#76).
   logger.info('1. Asking the gallery list...')
   const discoveryStartedAt = Date.now()
   const galleryList = await loadGalleryList(logger, config)
   const discovery = discoverFromList(galleryList, Date.now() - discoveryStartedAt)
-  logger.info(`   Wallpapers to download: ${discovery.urls.length}`)
+  logger.info(`   Wallpapers to download: ${discovery.assets.length}`)
 
-  if (discovery.urls.length === 0) {
+  if (discovery.assets.length === 0) {
     logger.warn('No Wallpapers to download: the gallery list was not read.')
     printSummary(
       logger,
@@ -247,12 +241,12 @@ async function main(): Promise<void> {
     return
   }
 
-  // 2. Download every URL in the list.
+  // 2. Download every asset in the list.
   logger.info('2. Downloading images...')
   fs.mkdirSync(config.imagesDir, { recursive: true })
 
   const outcomes = await downloadBatch(
-    discovery.urls,
+    discovery.assets,
     config.imagesDir,
     config.batchSize,
     { baseOrigin: config.baseOrigin, userAgent: config.userAgent },

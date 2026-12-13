@@ -3,8 +3,8 @@
 A wallpaper scraper for Bluepoch's official wallpaper gallery (re.bluepoch.com).
 It asks the site's own gallery list for every Wallpaper URL in one unauthenticated
 request, then downloads them in parallel to disk. The repo is one project split
-into two sub-domains — **Discovery** and **Download** — joined by the **Wallpaper
-URL set**.
+into two sub-domains — **Discovery** and **Download** — joined by the
+**ImageAsset**.
 
 ## Language
 
@@ -22,17 +22,26 @@ what decides this; the Site asset rules are the older vocabulary for "is this a
 Wallpaper", kept off the Run's path (ADR 0018).
 _Avoid_: picture, background, 图片, 背景
 
+**ImageAsset**:
+The pipeline's unit: one Wallpaper's Gallery id, URL and file name together, so
+a stage receives a Wallpaper rather than a string. `category`, `mimeType` and
+`bytes` are declared and stay absent until a stage can answer them; there is no
+`status`, because nothing persists per-asset progress (ADR 0026).
+_Avoid_: URL string, image object, asset record
+
 **Wallpaper URL set**:
-The deduplicated collection of Wallpaper URLs produced by Discovery and consumed
-by Download. Since #76 it is the Gallery list's `pictureUrl`s, in the list's
-order.
+The deduplicated collection of Wallpaper URLs the Gallery list names, in the
+list's order. Since #76 the list is the Run's source; since #158 each URL travels
+inside an `ImageAsset`, with the Gallery's own id and the file name the Mirror
+compares.
 _Avoid_: URL list, allUrls, manifest
 
 ### Discovery
 
 **Discovery**:
-The sub-domain that produces the Wallpaper URL set. Since #76 it is one request
-to the Gallery list, not a browser crawl (`src/core/discovery/discovery.ts`).
+The sub-domain that produces the Run's `ImageAsset`s from the Gallery list.
+Since #76 it is one request to the Gallery list, not a browser crawl
+(`src/core/discovery/discovery.ts`).
 _Avoid_: scraping, crawling
 
 **Site asset (站点资源)**:
@@ -47,8 +56,9 @@ _Avoid_: junk, noise, non-image (a Site asset can be an image)
 **Site asset filter**:
 The rule set that used to partition a browser capture into Wallpapers and Site
 assets before Download. Off the Run's path since #76: the list is the authority,
-so there is nothing to drop. Every Run still reports the empty result
-(`siteAssets`, `siteAssetFalsePositive`) so the report's shape is unchanged.
+so there is nothing to drop. The report no longer carries a Site asset section
+(#161); the one trace left is the check that a dropped URL was not really a
+Wallpaper (`siteAssetFalsePositive`), empty whenever the list was read.
 _Avoid_: cleanup, sanitizer
 
 ### Gallery tracking
@@ -92,16 +102,17 @@ _Avoid_: diff, drift
 
 **Discovery coverage (覆盖率)**:
 The share of the Gallery list that one Run's URL set contained. Since #76 the
-URL set *is* the list, so it is `1` whenever the list was read and `null` when
-it was not — the number the old crawl was judged by (`18–45%`) is retired with
-its purpose (ADR 0018).
+URL set *is* the list, so it was always `1` whenever the list was read — #161
+retired the number from the report, because a key that cannot vary carries
+nothing. The number the old crawl was judged by (`18–45%`) went with it
+(ADR 0018).
 _Avoid_: hit rate, recall
 
 ### Download
 
 **Download**:
-The sub-domain that consumes the Wallpaper URL set, fetches each URL, and
-writes files to disk.
+The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
+writes its file to disk.
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -164,20 +175,20 @@ _Avoid_: run quality, 运行质量, no regression
 
 **运行缺陷 (Run defect)**:
 An anomaly detectable from the log that shows the Run deviated from
-expectations. Classes: discovery leak (empty since #76), convergence failure
-(now: the list did not answer), empty result, persistent failure, empty file,
-Site asset false positive (always empty when the list was read), gallery source
-unavailable, mirror gap. Cross-run drift beyond the Gallery list is a future,
-aggregation-phase class.
+expectations. Classes: discovery leak (empty since #76, and no longer written
+since #161 — only an older log carries one), convergence failure (now: the list
+did not answer), empty result, persistent failure, empty file, Site asset false
+positive (empty when the list was read), gallery source unavailable, mirror gap.
+Cross-run drift beyond the Gallery list is a future, aggregation-phase class.
 _Avoid_: bug, error, failure (as a blanket term)
 
 **Run report**:
 The single structured log record (`type: run_report`) that aggregates one
-Run's stability signals, its Gallery numbers and Mirror gap, the (now
-always-empty) Site asset section, Discovery's counters and coverage, and
-detected defects, so an Agent can assess the run without re-parsing the whole
-log. Its shape is a contract: #76 re-pointed fields without dropping any
-(ADR 0018).
+Run's stability signals, its Gallery numbers and Mirror gap, the Site asset
+check, Discovery's counters, and detected defects, so an Agent can assess the
+run without re-parsing the whole log. Its shape is the reader's contract: #76
+re-pointed fields without dropping any, and #161 stopped writing the keys that
+could not vary — a log written before it still reads (ADR 0018, ADR 0026).
 _Avoid_: summary, dashboard, report file
 
 **run_meta**:
@@ -209,12 +220,14 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ### Discovery pipeline
 
-1. Ask the Gallery list (`src/core/gallery/gallery-source.ts`, one implementation).
+1. Ask the Gallery list (`src/core/source/re1999/gallery-client.ts`, one
+   implementation).
 2. Turn the list into the Run's Discovery (`src/core/discovery/discovery.ts`): the
-   deduplicated URL set, the report's `discovery` block, and an empty capture
-   audit.
-3. A list failure is reported, never papered over: `coverage: null`,
-   `gallerySourceUnavailable`, `emptyResult`, no downloads.
+   deduplicated asset set (each with the Gallery's id, URL and file name), the
+   report's `discovery` block, and the Site asset check.
+3. A list failure is reported, never papered over: `gallerySourceUnavailable`,
+   `emptyResult`, no downloads, and a Mirror gap and Site asset check that read
+   "not checked" rather than clean.
 
 ### Download pipeline
 
@@ -227,11 +240,13 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ## Gotchas
 
-- **The report's shape is a contract, even where a field stopped varying**:
-  `siteAssets` and `discoveryLeak` are always empty, `coverage` is `1` or
-  `null`, and `siteAssetFalsePositive` is `{count: 0, urls: []}` whenever the
-  list was read — not `null`, which means "the list was unavailable" and is
-  tied to the Mirror gap by the run-log reader (ADR 0018).
+- **The report's shape is the reader's contract**: #161 stopped the writer
+  emitting what could not vary (`coverage`, the always-zero Discovery counters,
+  `siteAssets`, `defects.discoveryLeak`), and the reader still accepts a log
+  written before that. `siteAssetFalsePositive` stays `{count: 0, urls: []}`
+  whenever the list was read — not `null`, which means "the list was
+  unavailable" and is tied to the Mirror gap by the run-log reader (ADR 0018,
+  ADR 0026).
 - **A legacy `.env` still validates**: `PAGE_PATH`, `SESSION_NAME` and
   `PLAYWRIGHT_CONFIG` left the schema; zod ignores unknown keys, so an existing
   file with them keeps working and the keys simply mean nothing.

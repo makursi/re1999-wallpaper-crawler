@@ -1,13 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import {
   GallerySourceError,
   falsePositivesAmong,
-  fetchGalleryList,
   officialNamesOf,
   parseGalleryList,
-} from '../../../../src/core/gallery/gallery-source.js'
-import type { GalleryList } from '../../../../src/core/gallery/gallery-source.js'
+} from '../../../../../src/core/source/re1999/gallery-schema.js'
+import type { GalleryList } from '../../../../../src/core/source/re1999/gallery-schema.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
 
@@ -27,14 +26,6 @@ const payload = {
       { id: 1011, title: null, pictureUrl: 'https://cdn/PICTURE/20260907/1011.jpg' },
     ],
   },
-}
-
-/** A real Response, so the tests exercise the same surface the caller does. */
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
 }
 
 describe('parseGalleryList', () => {
@@ -95,32 +86,5 @@ describe('falsePositivesAmong', () => {
 
   it('reports that nothing was checked when the list was unavailable', () => {
     expect(falsePositivesAmong([`${CDN}/20260907/1012.jpg`], null)).toBeNull()
-  })
-})
-
-describe('fetchGalleryList', () => {
-  const endpoint = 'https://re.bluepoch.com/activity/official/websites/picture/query'
-
-  it('asks for the whole list in one request and returns it parsed', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(payload))
-    const list = await fetchGalleryList({ endpoint, fetchImpl })
-
-    expect(fetchImpl).toHaveBeenCalledTimes(1)
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe(endpoint)
-    expect(fetchImpl.mock.calls[0]?.[1]?.method).toBe('POST')
-    expect(fetchImpl.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ current: 1, pageSize: 2000 }))
-    expect(list.total).toBe(2)
-  })
-
-  it('fails loudly when the endpoint answers with an HTTP error', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({}, 503))
-    await expect(fetchGalleryList({ endpoint, fetchImpl })).rejects.toThrow(/HTTP 503/)
-  })
-
-  it('fails loudly when the endpoint cannot be reached', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => {
-      throw new Error('getaddrinfo ENOTFOUND')
-    })
-    await expect(fetchGalleryList({ endpoint, fetchImpl })).rejects.toThrow(GallerySourceError)
   })
 })
