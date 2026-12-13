@@ -1,15 +1,9 @@
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
-
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { GalleryList } from '../../../../src/core/gallery/gallery-source.js'
 import {
   mergeGalleryStats,
-  readGalleryState,
   unavailableGalleryStats,
-  writeGalleryState,
 } from '../../../../src/core/gallery/gallery-state.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
@@ -132,51 +126,6 @@ describe('mergeGalleryStats', () => {
       missingFromDisk: { count: 0, files: [] },
       extraOnDisk: { count: 0, files: [] },
     })
-  })
-})
-
-describe('gallery state file', () => {
-  const dirs: string[] = []
-
-  function stateFile(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gallery-'))
-    dirs.push(dir)
-    return path.join(dir, 'gallery-state.json')
-  }
-
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
-  })
-
-  const state = {
-    version: 1 as const,
-    ids: [1011, 1012],
-    updatedAt: '2026-09-15T00:00:00.000Z',
-    runId: 'run-1',
-  }
-
-  it('round-trips through disk', () => {
-    const file = stateFile()
-    writeGalleryState(file, state)
-    expect(readGalleryState(file)).toEqual(state)
-  })
-
-  it('treats a missing file as "no record yet"', () => {
-    expect(readGalleryState(stateFile())).toBeNull()
-  })
-
-  it('tolerates a corrupt, foreign or superseded file instead of throwing', () => {
-    const file = stateFile()
-    for (const contents of [
-      'not json at all',
-      JSON.stringify({ hello: 'world' }),
-      JSON.stringify({ officialTotal: 1001, previousOfficialTotal: 1001 }),
-      JSON.stringify({ version: 1, ids: ['1012'] }),
-      JSON.stringify({ version: 2, ids: [1012] }),
-    ]) {
-      fs.writeFileSync(file, contents, 'utf8')
-      expect(readGalleryState(file)).toBeNull()
-    }
   })
 })
 

@@ -10,7 +10,7 @@ import {
   ensureDataLayout,
   layoutRefusalOf,
   readDataLayoutMarker,
-} from '../../../src/core/data-layout.js'
+} from '../../../../src/infrastructure/storage/data-layout.js'
 
 const roots: string[] = []
 

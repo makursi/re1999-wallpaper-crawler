@@ -4,7 +4,7 @@ import * as path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { createLogger } from '../../../src/core/logger.js'
+import { createLogger } from '../../../../src/infrastructure/logging/logger.js'
 
 let logDir: string
 

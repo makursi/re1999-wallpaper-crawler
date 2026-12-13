@@ -9,9 +9,9 @@
 // and the pipeline's own modules are not mocked: the only thing faked is the site.
 //
 // What it pins is the seam the deletion work must not lose: the process's exit
-// code — 0 for a Run off the stub, 1 for a data layout the program refuses — a
-// Run log that carries the `run_report` and closes its Run events with it, and
-// every Wallpaper the list named on disk in the Mirror.
+// code — 0 for a Run off the stub, 1 for a configuration or a data layout the
+// program refuses — a Run log that carries the `run_report` and closes its Run
+// events with it, and every Wallpaper the list named on disk in the Mirror.
 
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
@@ -24,11 +24,11 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { GALLERY_LIST_PATH } from '../../../src/core/config-read.js'
-import { DATA_LAYOUT_VERSION } from '../../../src/core/data-layout.js'
 import { parseRunReport } from '../../../src/core/report/run-log.js'
 import { newestRunLogPath } from '../../../src/core/run-log-file.js'
 import { wallpaperNameOf } from '../../../src/core/wallpaper-url.js'
+import { GALLERY_LIST_PATH } from '../../../src/infrastructure/config/config-read.js'
+import { DATA_LAYOUT_VERSION } from '../../../src/infrastructure/storage/data-layout.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..')
 const RUN_ENTRY = path.join(REPO_ROOT, 'src', 'core', 'main.ts')
@@ -221,8 +221,9 @@ describe('the Run entry as a real process', () => {
       childEnvironment({
         RE1999_APP_ROOT: appRoot,
         RE1999_DATA_ROOT: dataRoot,
-        // The configuration is read at import, so the child's environment is the
-        // only place the origin can come from: this worktree has no `.env`.
+        // The composition root reads the configuration once, so the child's
+        // environment is where the origin comes from: this worktree has no
+        // `.env`.
         BASE_ORIGIN: stub.origin,
         // Info is the level the report is logged at; the schema default (debug)
         // would also do, but a developer's own level must not decide the test.
@@ -298,7 +299,7 @@ describe('the Run entry as a real process', () => {
       childEnvironment({
         RE1999_APP_ROOT: appRoot,
         RE1999_DATA_ROOT: dataRoot,
-        // The layout is checked after the eager configuration parses, so the
+        // The configuration is parsed before the layout is checked, so the
         // child still needs a usable origin — but the refusal must arrive
         // before any request reaches the stub.
         BASE_ORIGIN: stub.origin,
@@ -323,6 +324,40 @@ describe('the Run entry as a real process', () => {
     // 3. The refusal was a read: the marker is byte-identical, and no log or
     //    Mirror was written, because nothing reached the stub.
     expect(fs.readFileSync(marker, 'utf8')).toBe(markerText)
+    expect(fs.existsSync(path.join(dataRoot, 'logs'))).toBe(false)
+    expect(fs.existsSync(path.join(dataRoot, 'images'))).toBe(false)
+    expect(stub.requests).toEqual([])
+  }, 120_000)
+
+  it('refuses an unusable configuration before writing anything', async () => {
+    const install = fs.mkdtempSync(path.join(os.tmpdir(), 'run-entry-config-refusal-'))
+    roots.push(install)
+    const appRoot = path.join(install, 'app')
+    const dataRoot = path.join(install, 'data')
+    fs.mkdirSync(appRoot)
+
+    const stub = await startStub()
+    const outcome = await runEntry(
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // No BASE_ORIGIN, and no `.env` in the empty app root: the schema
+        // cannot build a configuration.
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The Run refuses with the schema's own error, before a single write.
+    if (outcome.code !== 1) {
+      throw new Error(`the Run entry exited ${outcome.code}, not 1\n${outcome.output}`)
+    }
+    expect(outcome.output).toContain('ZodError')
+    expect(outcome.output).toContain('BASE_ORIGIN')
+
+    // 2. Nothing was created: no version marker, no log directory, no Mirror,
+    //    and the site was never asked anything.
+    expect(fs.existsSync(path.join(dataRoot, 'layout.json'))).toBe(false)
     expect(fs.existsSync(path.join(dataRoot, 'logs'))).toBe(false)
     expect(fs.existsSync(path.join(dataRoot, 'images'))).toBe(false)
     expect(stub.requests).toEqual([])

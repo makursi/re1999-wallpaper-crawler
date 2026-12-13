@@ -19,18 +19,21 @@ import * as path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { DataLayout } from '../../../src/core/data-layout.js'
-import { DATA_LAYOUT_VERSION, ensureDataLayout } from '../../../src/core/data-layout.js'
 import type { DownloadFetch, DownloadSite } from '../../../src/core/download/download.js'
 import { downloadBatch } from '../../../src/core/download/download.js'
 import type { GalleryList } from '../../../src/core/gallery/gallery-source.js'
+import { mergeGalleryStats } from '../../../src/core/gallery/gallery-state.js'
+import { createFileProbe, newestRunLogName } from '../../../src/core/run-log-file.js'
+import { createLogger } from '../../../src/infrastructure/logging/logger.js'
+import type { DataLayout } from '../../../src/infrastructure/storage/data-layout.js'
 import {
-  mergeGalleryStats,
+  DATA_LAYOUT_VERSION,
+  ensureDataLayout,
+} from '../../../src/infrastructure/storage/data-layout.js'
+import {
   readGalleryState,
   writeGalleryState,
-} from '../../../src/core/gallery/gallery-state.js'
-import { createLogger } from '../../../src/core/logger.js'
-import { createFileProbe, newestRunLogName } from '../../../src/core/run-log-file.js'
+} from '../../../src/infrastructure/storage/gallery-state-file.js'
 
 const roots: string[] = []
 

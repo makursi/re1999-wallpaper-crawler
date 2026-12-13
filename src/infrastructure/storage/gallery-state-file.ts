@@ -1,0 +1,43 @@
+// ── The Gallery state file: the mechanism behind the cross-Run memory ──
+//
+// `src/core/gallery/gallery-state.ts` owns what the state means — the id set,
+// the merge and the mirror comparison. This module owns where it is kept: one
+// JSON file beside the Mirror (`images/.gallery-state.json`), read tolerantly
+// and written in the shape the state rule carries.
+//
+// The reading is deliberately forgiving: a missing file, an unreadable one, or
+// one written by a superseded version all mean "no usable record yet", and the
+// Run becomes a first Run. That tolerance is the mechanism's, so the rule module
+// never opens a file and can be imported without a data directory.
+
+import * as fs from 'node:fs'
+
+import { z } from 'zod'
+
+import type { GalleryState } from '../../core/gallery/gallery-state.js'
+import { GALLERY_STATE_VERSION } from '../../core/gallery/gallery-state.js'
+
+const stateSchema = z.object({
+  version: z.literal(GALLERY_STATE_VERSION),
+  ids: z.array(z.number().int()),
+  updatedAt: z.string(),
+  runId: z.string(),
+})
+
+/**
+ * The state record in `file`, or `null` when there is no usable one. Missing,
+ * unreadable or superseded state is not an error.
+ */
+export function readGalleryState(file: string): GalleryState | null {
+  try {
+    const parsed = stateSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+/** Write one state record; the caller owns the directory and its errors. */
+export function writeGalleryState(file: string, state: GalleryState): void {
+  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+}

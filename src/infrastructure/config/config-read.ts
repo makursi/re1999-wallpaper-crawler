@@ -1,13 +1,16 @@
 // ── The configuration schema, and the ways to read it ──────────────
 //
-// One schema, three reads, and one deliberate split from `src/core/config.ts`:
+// One schema, three reads. This module is the schema's one home, and importing
+// it parses nothing: no file is opened and no environment variable is read until
+// a caller asks for a read.
 //
-//   - `parseConfig` is the strict read. `src/core/config.ts` calls it at module load
-//     and re-exports the values as the eager constants the pipeline imports, so
-//     an absent or invalid configuration still throws before a Run starts.
+//   - `parseConfig` is the strict read: the validated values, or a thrown
+//     `ZodError`. `src/infrastructure/config/config.ts`'s `loadConfig` calls it,
+//     so an absent or invalid configuration still refuses a Run before it starts.
 //   - `readConfig` is the tolerant read of an environment object: the validated
 //     values, or `null` for "no usable configuration".
-//   - `readLayeredConfig` is the file-reading read. It takes the application
+//   - `readLayeredConfig` is the file-reading read, and the one read the
+//     composition root reaches through `loadConfig`. It takes the application
 //     root as an explicit input (never derives it from this module's location),
 //     reads the two layers and merges the process environment over them:
 //
@@ -17,10 +20,6 @@
 //
 //     Precedence is user > app > defaults, and the process environment still
 //     wins over every file, exactly as `dotenv/config` gave a Run before #78.
-//
-// The split exists because importing `src/core/config.ts` *is* the parse (#57): this
-// module touches neither the disk nor the environment at import, so a test can
-// read a configuration without a Run.
 //
 // The schema lives here and only here. So do the data-relative defaults
 // (`siteConfig`), because a read with no usable configuration still has to name
@@ -34,8 +33,8 @@ import process from 'node:process'
 import { parse as parseDotenv } from 'dotenv'
 import { z } from 'zod'
 
-import { dataRootOf } from './app-root.js'
-import { dataLayoutOf, IMAGES_DIR_NAME, LOG_DIR_NAME } from './data-layout.js'
+import { dataRootOf } from '../../core/app-root.js'
+import { dataLayoutOf, IMAGES_DIR_NAME, LOG_DIR_NAME } from '../storage/data-layout.js'
 
 // ── configuration schema ──────────────────────────────────────────
 
@@ -86,11 +85,9 @@ export function readConfig(env: NodeJS.ProcessEnv): ConfigValues | null {
 //
 // Not a schema key: it is a pure default with an environment override, so
 // reading it cannot fail and it needs no eager parse. Only the *literal* lives
-// here — this module must not consult the process environment at import, because
-// a `USER_AGENT` written in a configuration file is merged into the environment
-// later, by `src/core/config.ts`. The pipeline composes the two there, so a `.env`
-// override still reaches a Run, and a test can still import the default without a
-// usable configuration.
+// here — this module must not consult the process environment at import. The
+// pipeline composes the two in `loadConfig`, so a `.env` override still reaches
+// a Run, and a test can still import the default without a usable configuration.
 
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -99,7 +96,7 @@ export const DEFAULT_USER_AGENT =
 
 /** The two files a layered read consults, and the roots they sit under. */
 export interface ConfigSources {
-  /** The application root: the directory that holds `.env` and `src/core/`. */
+  /** The application root: the directory that holds `.env` and `src/`. */
   appRoot: string
   /** The user's data directory, beside the application directory. */
   dataRoot: string
@@ -152,8 +149,8 @@ export interface LayeredConfigRead {
   values: ConfigValues | null
   /**
    * The file values and the process environment merged in dotenv's precedence,
-   * before the schema fills defaults. `src/core/config.ts` re-parses this object to
-   * keep the pipeline's eager `ZodError` for an unusable configuration.
+   * before the schema fills defaults. `loadConfig` re-parses this object to keep
+   * a Run's `ZodError` for an unusable configuration.
    */
   env: NodeJS.ProcessEnv
   /** Where the two files were looked for. */
@@ -183,7 +180,8 @@ export interface LayeredConfigOptions {
  *
  * Degradation is deliberate and uniform: a missing file, an unreadable or
  * unparsable file, and a file that is missing a required key all come out as
- * `values: null`. A Run still fails at its own eager parse before it starts.
+ * `values: null`. A Run still fails at `loadConfig`'s strict parse before it
+ * starts.
  *
  * The files are only parsed here, never loaded into `process.env`: importing
  * this module does not pin a configuration, so a correction is seen by the next
