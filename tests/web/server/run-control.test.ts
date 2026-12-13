@@ -387,7 +387,7 @@ describe('createRunLauncher', () => {
 
     const [, args] = calls[0]
     // Neither a tsx loader nor a bundled path: the only argument is a file
-    // beside the Console entry, which is what `scripts/build.ts` writes.
+    // beside the Console entry in the built tree.
     expect(args.some(arg => arg.includes('node_modules'))).toBe(false)
     expect(args.some(arg => /tsx|\.mjs$/.test(arg))).toBe(false)
     expect(args.every(arg => !arg.endsWith('.ts'))).toBe(true)
