@@ -1,12 +1,14 @@
-// ── The Wallpaper URL set: the Discovery → Download join ────────────
+// ── The Wallpaper URL vocabulary: names, files and Site assets ─────
 //
 // Discovery once captured every image request the SPA made, and some of those
 // were not Wallpapers: the site's own HTML, analytics pixels, and its UI art
 // (background, music-player covers, icons). Since #76 the Gallery list is the
-// Run's URL set (docs/adr/0018), so these rules no longer sit on the Run's
-// path — they remain the vocabulary for "is this a Wallpaper" (the leak
-// accounting older Run logs still carry), and the mirror check still uses
-// `isWallpaperFile` to recognise a file on disk.
+// Run's source of Wallpapers (docs/adr/0018), and since #158 the unit that flows
+// through the pipeline is an `ImageAsset`, so these rules no longer sit on the
+// Run's path — they remain the vocabulary for "is this a Wallpaper" (the leak
+// accounting older Run logs still carry), `wallpaperNameOf` is the one name rule
+// the asset, the Mirror check and the Gallery state share, and the mirror check
+// still uses `isWallpaperFile` to recognise a file on disk.
 
 export const IMAGE_EXTENSIONS: readonly string[] = ['.png', '.jpg', '.jpeg', '.webp', '.gif']
 

@@ -146,7 +146,7 @@ describe('a Run round trip over a temporary data directory', () => {
     // 2. The Mirror mkdir and a download, with the network injected.
     fs.mkdirSync(data.imagesDir, { recursive: true })
     const outcomes = await downloadBatch(
-      ['https://cdn.test/20261021/1024_new.jpg'],
+      [{ id: 1024, url: 'https://cdn.test/20261021/1024_new.jpg', filename: '1024_new.jpg' }],
       data.imagesDir,
       1,
       SITE,

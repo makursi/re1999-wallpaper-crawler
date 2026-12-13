@@ -63,8 +63,8 @@ describe('a list-driven Run report', () => {
     const report = buildRunReport(META, FINISHED_AT, {
       discovery: discovery.stats,
       metrics: classifyOutcomes([
-        { kind: 'skipped', url: discovery.urls[0], filename: '1012.jpg' },
-        { kind: 'skipped', url: discovery.urls[1], filename: '1011.jpg' },
+        { kind: 'skipped', url: discovery.assets[0].url, filename: '1012.jpg' },
+        { kind: 'skipped', url: discovery.assets[1].url, filename: '1011.jpg' },
       ]),
       gallery: NO_GAP,
       ...discovery.capture,

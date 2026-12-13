@@ -3,8 +3,8 @@
 A wallpaper scraper for Bluepoch's official wallpaper gallery (re.bluepoch.com).
 It asks the site's own gallery list for every Wallpaper URL in one unauthenticated
 request, then downloads them in parallel to disk. The repo is one project split
-into two sub-domains — **Discovery** and **Download** — joined by the **Wallpaper
-URL set**.
+into two sub-domains — **Discovery** and **Download** — joined by the
+**ImageAsset**.
 
 ## Language
 
@@ -22,17 +22,26 @@ what decides this; the Site asset rules are the older vocabulary for "is this a
 Wallpaper", kept off the Run's path (ADR 0018).
 _Avoid_: picture, background, 图片, 背景
 
+**ImageAsset**:
+The pipeline's unit: one Wallpaper's Gallery id, URL and file name together, so
+a stage receives a Wallpaper rather than a string. `category`, `mimeType` and
+`bytes` are declared and stay absent until a stage can answer them; there is no
+`status`, because nothing persists per-asset progress (ADR 0026).
+_Avoid_: URL string, image object, asset record
+
 **Wallpaper URL set**:
-The deduplicated collection of Wallpaper URLs produced by Discovery and consumed
-by Download. Since #76 it is the Gallery list's `pictureUrl`s, in the list's
-order.
+The deduplicated collection of Wallpaper URLs the Gallery list names, in the
+list's order. Since #76 the list is the Run's source; since #158 each URL travels
+inside an `ImageAsset`, with the Gallery's own id and the file name the Mirror
+compares.
 _Avoid_: URL list, allUrls, manifest
 
 ### Discovery
 
 **Discovery**:
-The sub-domain that produces the Wallpaper URL set. Since #76 it is one request
-to the Gallery list, not a browser crawl (`src/core/discovery/discovery.ts`).
+The sub-domain that produces the Run's `ImageAsset`s from the Gallery list.
+Since #76 it is one request to the Gallery list, not a browser crawl
+(`src/core/discovery/discovery.ts`).
 _Avoid_: scraping, crawling
 
 **Site asset (站点资源)**:
@@ -100,8 +109,8 @@ _Avoid_: hit rate, recall
 ### Download
 
 **Download**:
-The sub-domain that consumes the Wallpaper URL set, fetches each URL, and
-writes files to disk.
+The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
+writes its file to disk.
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -212,8 +221,8 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 1. Ask the Gallery list (`src/core/source/re1999/gallery-client.ts`, one
    implementation).
 2. Turn the list into the Run's Discovery (`src/core/discovery/discovery.ts`): the
-   deduplicated URL set, the report's `discovery` block, and an empty capture
-   audit.
+   deduplicated asset set (each with the Gallery's id, URL and file name), the
+   report's `discovery` block, and an empty capture audit.
 3. A list failure is reported, never papered over: `coverage: null`,
    `gallerySourceUnavailable`, `emptyResult`, no downloads.
 

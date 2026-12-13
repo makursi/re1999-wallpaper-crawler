@@ -3,11 +3,11 @@
 ## Contexts
 
 - **Discovery** — asks the site's Gallery list and turns it into the Run's
-  Wallpaper URL set.
+  Wallpaper assets, each with the Gallery's own id, URL and file name.
   Owns: `src/core/discovery/discovery.ts`; orchestrated by `src/core/main.ts` (step 1),
   with the list request itself in Gallery tracking's
   `src/core/source/re1999/gallery-client.ts`. Vocabulary in CONTEXT.md → Discovery.
-- **Download** — consumes the Wallpaper URL set and writes files to disk.
+- **Download** — consumes Discovery's Wallpaper assets and writes files to disk.
   Owns: `src/core/download/download.ts`; orchestrated by `src/core/main.ts` (step 2).
   Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
@@ -20,19 +20,21 @@
   writes the state at the end of the Run (step 3). Vocabulary in CONTEXT.md →
   Gallery tracking.
 - **Wallpaper URL set** (shared) — the vocabulary for what counts as a
-  Wallpaper lives in `src/core/wallpaper-url.ts`; Download's input, the mirror check
-  and the report's Site asset section all read it, while Discovery's URL set
-  comes from the Gallery list (ADR 0018). Vocabulary in CONTEXT.md → Shared.
+  Wallpaper lives in `src/core/wallpaper-url.ts`; the file names Discovery gives
+  each asset, the mirror check and the report's Site asset section all read it,
+  while Discovery's asset set comes from the Gallery list (ADR 0018). Vocabulary
+  in CONTEXT.md → Shared.
 
 ## Relationships
 
-- **Gallery list → Discovery → Download**: the list is the Run's URL set
-  (ADR 0018), so Download consumes exactly what the site lists and writes it to
-  the data directory's `images/` (ADR 0019).
-- **Wallpaper URL set → Download and the Mirror check**: Download names each
-  file with `wallpaperNameOf`, and the mirror check counts the Mirror with
-  `isWallpaperFile`, so one vocabulary decides what is downloaded and what is
-  counted.
+- **Gallery list → Discovery → Download**: the list is the Run's Discovery
+  (ADR 0018): Discovery turns each entry into an `ImageAsset` — the Gallery's id,
+  its URL and its file name — so Download consumes exactly what the site lists
+  and writes it to the data directory's `images/` (ADR 0019).
+- **Wallpaper URL set → Download and the Mirror check**: Discovery names each
+  asset's file with `wallpaperNameOf` and Download writes it, while the mirror
+  check counts the Mirror with `isWallpaperFile`, so one vocabulary decides what
+  is downloaded and what is counted.
 - **Gallery list → Site asset filter (vocabulary)**: the rules in
   `src/core/wallpaper-url.ts` still decide what a Wallpaper is, but nothing on the
   Run's path drops a URL, so the false-positive check is vacuous
@@ -55,6 +57,7 @@
 | Configuration (.env and `data/user.env`) | `src/core/config-read.ts` (the schema and the layered read), `src/core/config.ts` (the pipeline's eager constants) |
 | Data layout and its version marker       | `src/core/data-layout.ts` |
 | Logging                                  | `src/core/logger.ts` |
+| The pipeline's unit (ImageAsset)         | `src/core/assets/image-asset.ts` |
 | Wallpaper URL set / Site asset rules     | `src/core/wallpaper-url.ts` |
 | Gallery list request (site endpoint)     | `src/core/source/re1999/gallery-client.ts` |
 | Gallery list payload and completeness    | `src/core/source/re1999/gallery-schema.ts` |
@@ -64,7 +67,7 @@
 | Newest Run log and the file probe        | `src/core/run-log-file.ts` |
 | Orchestration (the Run entry)            | `src/core/main.ts` |
 | The verdict entry                        | `src/core/check-run.ts` |
-| Discovery (the list → the Run's URL set) | `src/core/discovery/discovery.ts` |
+| Discovery (the list → the Run's assets)  | `src/core/discovery/discovery.ts` |
 | Download                                 | `src/core/download/download.ts` |
 | The pre-commit branch guard              | `scripts/check-branch.mjs` |
 
