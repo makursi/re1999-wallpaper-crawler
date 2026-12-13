@@ -6,12 +6,11 @@
 // saw — and derives the per-Run numbers from it: what is new, and how the local
 // mirror compares to the official list.
 //
-// State lives next to the mirror it describes (`images/.gallery-state.json`):
-// the ids are meaningless without those files, so the two are deleted together.
-
-import * as fs from 'node:fs'
-
-import { z } from 'zod'
+// This is the rule half. The file it lives in — `images/.gallery-state.json`,
+// next to the mirror it describes, and the tolerance for a missing or superseded
+// record — is a storage mechanism, in
+// `src/infrastructure/storage/gallery-state-file.ts` (#159). The rule never
+// touches a file, so importing it needs no data directory.
 
 import type { GalleryList } from '../source/re1999/gallery-schema.js'
 import { officialNamesOf } from '../source/re1999/gallery-schema.js'
@@ -101,28 +100,4 @@ export function unavailableGalleryStats(previous: GalleryState | null): GalleryS
     firstRun: previous === null,
     mirror: null,
   }
-}
-
-const stateSchema = z.object({
-  version: z.literal(GALLERY_STATE_VERSION),
-  ids: z.array(z.number().int()),
-  updatedAt: z.string(),
-  runId: z.string(),
-})
-
-/**
- * Missing, unreadable or superseded state is not an error — it means "no
- * usable record yet", and the Run becomes a first Run.
- */
-export function readGalleryState(file: string): GalleryState | null {
-  try {
-    const parsed = stateSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')))
-    return parsed.success ? parsed.data : null
-  } catch {
-    return null
-  }
-}
-
-export function writeGalleryState(file: string, state: GalleryState): void {
-  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
 }

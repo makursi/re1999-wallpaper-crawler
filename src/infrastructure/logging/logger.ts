@@ -1,3 +1,11 @@
+// ── The Run's two log sinks ────────────────────────────────────────
+//
+// The logging mechanism, in one construction: the terminal's pretty stream and
+// the Run log's synchronous JSONL file (docs/adr/0007). The directory and the
+// level are injected inputs — `loadConfig` is what reads a `.env` line, so this
+// module consults the environment only as a default for a caller that has no
+// configuration to hand it.
+
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -8,7 +16,18 @@ import pretty from 'pino-pretty'
 
 export type { Logger } from 'pino'
 
-export function createLogger(logDir: string): Logger {
+/** The level a configuration with no `LOG_LEVEL` falls back to. */
+const DEFAULT_LOG_LEVEL = 'debug'
+
+/**
+ * Build the logger a Run writes through. `logDir` is where the Run log goes and
+ * is created here; `level` is the configured level, or the process's own / the
+ * default when the caller has none to inject.
+ */
+export function createLogger(
+  logDir: string,
+  level: string | undefined = process.env.LOG_LEVEL ?? DEFAULT_LOG_LEVEL,
+): Logger {
   fs.mkdirSync(logDir, { recursive: true })
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -26,7 +45,7 @@ export function createLogger(logDir: string): Logger {
   // it. Raising this level above the console's would invert that, and the array
   // order below would not undo it. See docs/adr/0007.
   return pino(
-    { level: process.env.LOG_LEVEL ?? 'debug' },
+    { level },
     pino.multistream([
       { level: 'debug', stream: pino.destination({ dest: logFile, sync: true }) },
       { level: 'info', stream: pretty({ colorize: true }) },

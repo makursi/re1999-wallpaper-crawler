@@ -2,32 +2,13 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
 
-import {
-  APP_ROOT,
-  BASE_ORIGIN,
-  BATCH_SIZE,
-  DATA_ROOT,
-  GALLERY_LIST_URL,
-  GALLERY_STATE_FILE,
-  IMAGES_DIR,
-  IMAGES_DIR_SETTING,
-  LOG_DIR,
-  LOG_DIR_SETTING,
-  USER_AGENT,
-  USER_CONFIG_NOTICE,
-} from './config.js'
-import { ensureDataLayout } from './data-layout.js'
+import type { LoadedConfig, Logger, Storage } from '../application/bootstrap.js'
+import { bootstrapRun, DataLayoutError } from '../application/bootstrap.js'
 import type { DiscoveryResult } from './discovery/discovery.js'
 import { discoverFromList } from './discovery/discovery.js'
 import { downloadBatch } from './download/download.js'
 import type { GalleryStats } from './gallery/gallery-state.js'
-import {
-  mergeGalleryStats,
-  readGalleryState,
-  unavailableGalleryStats,
-  writeGalleryState,
-} from './gallery/gallery-state.js'
-import { createLogger } from './logger.js'
+import { mergeGalleryStats, unavailableGalleryStats } from './gallery/gallery-state.js'
 import type { DownloadOutcome, RunMeta, RunReport } from './report/report.js'
 import { buildRunReport, classifyOutcomes } from './report/report.js'
 import { fetchGalleryList } from './source/re1999/gallery-client.js'
@@ -36,7 +17,13 @@ import { isWallpaperFile } from './wallpaper-url.js'
 
 // ── helpers ────────────────────────────────────────────────────────
 
-function newRunMeta(): {
+/**
+ * The Run's identity and the configuration snapshot it records. Every value
+ * comes from the configuration the composition root read once — nothing here
+ * imports a configuration module, so the snapshot cannot disagree with the
+ * configuration the Run actually used.
+ */
+function newRunMeta(config: LoadedConfig): {
   meta: RunMeta
   config: Record<string, string | number | boolean | undefined>
 } {
@@ -45,13 +32,13 @@ function newRunMeta(): {
   return {
     meta: { runId, startedAt, config: {} },
     config: {
-      BASE_ORIGIN,
-      IMAGES_DIR,
-      LOG_DIR,
-      BATCH_SIZE,
-      USER_AGENT,
-      GALLERY_LIST_URL,
-      GALLERY_STATE_FILE,
+      BASE_ORIGIN: config.baseOrigin,
+      IMAGES_DIR: config.imagesDir,
+      LOG_DIR: config.logDir,
+      BATCH_SIZE: config.batchSize,
+      USER_AGENT: config.userAgent,
+      GALLERY_LIST_URL: config.galleryListUrl,
+      GALLERY_STATE_FILE: config.galleryStateFile,
     },
   }
 }
@@ -67,11 +54,9 @@ function errorMessage(err: unknown): string {
  * report says so (`gallerySourceUnavailable`, with the Mirror gap and the Site
  * asset check left "not checked") instead of guessing at a URL set.
  */
-async function loadGalleryList(
-  logger: ReturnType<typeof createLogger>,
-): Promise<GalleryList | null> {
+async function loadGalleryList(logger: Logger, config: LoadedConfig): Promise<GalleryList | null> {
   try {
-    const list = await fetchGalleryList({ endpoint: GALLERY_LIST_URL })
+    const list = await fetchGalleryList({ endpoint: config.galleryListUrl })
     logger.info(`   Official list: ${list.total} entries`)
     return list
   } catch (err: unknown) {
@@ -80,7 +65,7 @@ async function loadGalleryList(
   }
 }
 
-function printSummary(logger: ReturnType<typeof createLogger>, report: RunReport): void {
+function printSummary(logger: Logger, report: RunReport, imagesDir: string): void {
   const m = report.download
   const g = report.gallery
 
@@ -101,11 +86,11 @@ function printSummary(logger: ReturnType<typeof createLogger>, report: RunReport
     }
   }
 
-  if (fs.existsSync(IMAGES_DIR)) {
+  if (fs.existsSync(imagesDir)) {
     const totalSize = fs
-      .readdirSync(IMAGES_DIR)
+      .readdirSync(imagesDir)
       .filter(isWallpaperFile)
-      .reduce((s, f) => s + fs.statSync(path.join(IMAGES_DIR, f)).size, 0)
+      .reduce((s, f) => s + fs.statSync(path.join(imagesDir, f)).size, 0)
     const mb = (totalSize / 1024 / 1024).toFixed(1)
     logger.info(`  Total size on disk  : ${mb} MB`)
   }
@@ -134,18 +119,20 @@ function printSummary(logger: ReturnType<typeof createLogger>, report: RunReport
  * persist must not cost the Run its report, so it only warns.
  */
 function updateGalleryStats(
-  logger: ReturnType<typeof createLogger>,
+  logger: Logger,
+  storage: Storage,
+  config: LoadedConfig,
   meta: RunMeta,
   at: string,
   list: GalleryList | null,
 ): GalleryStats {
-  const previous = readGalleryState(GALLERY_STATE_FILE)
+  const previous = storage.readGalleryState(config.galleryStateFile)
   if (list === null) return unavailableGalleryStats(previous)
 
-  const diskFiles = fs.existsSync(IMAGES_DIR) ? fs.readdirSync(IMAGES_DIR) : []
+  const diskFiles = fs.existsSync(config.imagesDir) ? fs.readdirSync(config.imagesDir) : []
   const { state, stats } = mergeGalleryStats(previous, { list, diskFiles }, meta.runId, at)
   try {
-    writeGalleryState(GALLERY_STATE_FILE, state)
+    storage.writeGalleryState(config.galleryStateFile, state)
   } catch (err: unknown) {
     logger.warn({ err: errorMessage(err) }, 'failed to persist gallery state')
   }
@@ -153,7 +140,9 @@ function updateGalleryStats(
 }
 
 function finishRun(
-  logger: ReturnType<typeof createLogger>,
+  logger: Logger,
+  storage: Storage,
+  config: LoadedConfig,
   meta: RunMeta,
   discovery: DiscoveryResult,
   outcomes: DownloadOutcome[],
@@ -161,7 +150,7 @@ function finishRun(
 ): RunReport {
   const finishedAt = new Date().toISOString()
   const metrics = classifyOutcomes(outcomes)
-  const gallery = updateGalleryStats(logger, meta, finishedAt, galleryList)
+  const gallery = updateGalleryStats(logger, storage, config, meta, finishedAt, galleryList)
   const report = buildRunReport(meta, finishedAt, {
     discovery: discovery.stats,
     metrics,
@@ -210,35 +199,21 @@ function finishRun(
 
 // ── main ────────────────────────────────────────────────────────────
 
-/**
- * Bring the data directory to the current layout before anything writes into
- * it. This is the one place a Run can move the pre-#80 checkout's data (by
- * rename); an unrecognised or newer layout refuses here, before the logger, so
- * the data is exactly as it was found.
- */
-function ensureUsableDataLayout(): void {
-  const result = ensureDataLayout({
-    appRoot: APP_ROOT,
-    dataRoot: DATA_ROOT,
-    configuredImagesDir: IMAGES_DIR_SETTING,
-    configuredLogDir: LOG_DIR_SETTING,
-  })
-  if (!result.ok) {
-    console.error(result.refusal.message)
-    process.exit(1)
-  }
-  for (const move of result.ready.migrated) {
+async function main(): Promise<void> {
+  // The composition root: the configuration is read once, the data directory is
+  // refused if this program does not understand its layout, and everything below
+  // is handed down. Both refusals arrive before this Run can write anything.
+  const { config, logger, http, storage, migrated } = bootstrapRun()
+
+  // A pre-#80 checkout's data was moved into the data directory by the layout
+  // step; say so before the Run's own records, as this entry always has.
+  for (const move of migrated) {
     process.stdout.write(`数据已搬迁：${move.source} → ${move.target}\n`)
   }
-}
 
-async function main() {
-  ensureUsableDataLayout()
-  const logger = createLogger(LOG_DIR)
-
-  const { meta, config } = newRunMeta()
+  const { meta, config: configSnapshot } = newRunMeta(config)
   logger.info(
-    { type: 'run_meta', runId: meta.runId, startedAt: meta.startedAt, config },
+    { type: 'run_meta', runId: meta.runId, startedAt: meta.startedAt, config: configSnapshot },
     'run started',
   )
   // The user layer's one line, after `run_meta` and before the Run's first
@@ -246,39 +221,55 @@ async function main() {
   // Run log that it was accepted, and which keys it contributed (#78). It must
   // not precede `run_meta` — that record opens the log, and the Orphaned Run
   // reader takes the first line as the Run's identity.
-  if (USER_CONFIG_NOTICE !== null) logger.info(USER_CONFIG_NOTICE)
+  if (config.notice !== null) logger.info(config.notice)
 
   // 1. Discovery. One unauthenticated request carries the whole gallery, so
   // every Run starts from the same complete Wallpaper set the site lists (#76).
   logger.info('1. Asking the gallery list...')
   const discoveryStartedAt = Date.now()
-  const galleryList = await loadGalleryList(logger)
+  const galleryList = await loadGalleryList(logger, config)
   const discovery = discoverFromList(galleryList, Date.now() - discoveryStartedAt)
   logger.info(`   Wallpapers to download: ${discovery.assets.length}`)
 
   if (discovery.assets.length === 0) {
     logger.warn('No Wallpapers to download: the gallery list was not read.')
-    printSummary(logger, finishRun(logger, meta, discovery, [], galleryList))
+    printSummary(
+      logger,
+      finishRun(logger, storage, config, meta, discovery, [], galleryList),
+      config.imagesDir,
+    )
     return
   }
 
   // 2. Download every asset in the list.
   logger.info('2. Downloading images...')
-  fs.mkdirSync(IMAGES_DIR, { recursive: true })
+  fs.mkdirSync(config.imagesDir, { recursive: true })
 
   const outcomes = await downloadBatch(
     discovery.assets,
-    IMAGES_DIR,
-    BATCH_SIZE,
-    { baseOrigin: BASE_ORIGIN, userAgent: USER_AGENT },
+    config.imagesDir,
+    config.batchSize,
+    { baseOrigin: config.baseOrigin, userAgent: config.userAgent },
     logger,
+    http,
   )
 
   // 3. Summarize, report and print.
-  printSummary(logger, finishRun(logger, meta, discovery, outcomes, galleryList))
+  printSummary(
+    logger,
+    finishRun(logger, storage, config, meta, discovery, outcomes, galleryList),
+    config.imagesDir,
+  )
 }
 
 main().catch(err => {
+  // A layout this program does not understand is a user-facing explanation, not
+  // a crash: print the refusal as it is, exactly as this entry printed it before
+  // the composition root threw it.
+  if (err instanceof DataLayoutError) {
+    console.error(err.message)
+    process.exit(1)
+  }
   console.error('Fatal:', err)
   process.exit(1)
 })

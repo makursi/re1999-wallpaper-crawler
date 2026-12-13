@@ -10,10 +10,11 @@ in the always-loaded steering file.
 
 ## The Run log is written synchronously, and must stay that way
 
-`src/core/logger.ts` writes the JSONL Run log through `pino.destination({ sync: true })`
-on the main thread, with `pino-pretty` as a plain stream rather than a second
-`transport` target. That costs one blocking write per record and buys the one
-property the log exists for: a transport puts the file sink in a worker thread,
+`src/infrastructure/logging/logger.ts` writes the JSONL Run log through
+`pino.destination({ sync: true })` on the main thread, with `pino-pretty` as a
+plain stream rather than a second `transport` target. That costs one blocking
+write per record and buys the one property the log exists for: a transport puts
+the file sink in a worker thread,
 and a worker that stops leaves the process logging into a dead channel while
 still exiting 0 — which is how Run `2026-09-15T09-36-50` lost its `run_report`
 (ADR 0007). The file sink also keeps the **lower level** of the two sinks,

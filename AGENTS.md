@@ -22,8 +22,8 @@ and leave the worktree alone.
 
 A source Run needs one line in `.env` — `BASE_ORIGIN=https://re.bluepoch.com` —
 and a missing or unusable configuration fails before the Run starts:
-`src/core/config.ts` parses the two layers at import. `data/user.env` may override
-the line locally.
+`src/application/bootstrap.ts` reads the two layers once, and refuses before
+anything is written. `data/user.env` may override the line locally.
 
 Before editing `README.md`, read `docs/readme-styleguide.md`: it is the standard
 the change is held to.

@@ -11,7 +11,6 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import type { Logger } from 'pino'
-import { fetch } from 'undici'
 
 import type { ImageAsset } from '../assets/image-asset.js'
 import type { DownloadOutcome } from '../report/report.js'
@@ -26,9 +25,11 @@ export class HttpError extends Error {
 
 // ── the HTTP client, injected ──────────────────────────────────────
 //
-// The real client is undici's `fetch`; a test passes a fake so the download
-// contract (headers, the 403 retry, the outcome shape) is proved without a
-// socket. The shape is the smallest part of `fetch` this module uses.
+// The real client is undici's `fetch`, constructed by the composition root in
+// `src/infrastructure/http/`; a test passes a fake so the download contract
+// (headers, the 403 retry, the outcome shape) is proved without a socket. This
+// module imports no HTTP library: it receives the client it calls. The shape is
+// the smallest part of `fetch` this module uses.
 
 /** The response fields a download reads. */
 export interface DownloadResponse {
@@ -75,7 +76,7 @@ export async function downloadFile(
   url: string,
   dest: string,
   site: DownloadSite,
-  fetchImpl: DownloadFetch = fetch,
+  fetchImpl: DownloadFetch,
 ): Promise<{ status: number; retried: boolean }> {
   async function doRequest(retry: boolean): Promise<{ status: number; retried: boolean }> {
     const headers: Record<string, string> = {
@@ -118,7 +119,7 @@ export async function downloadOne(
   destDir: string,
   site: DownloadSite,
   _logger: Logger,
-  fetchImpl: DownloadFetch = fetch,
+  fetchImpl: DownloadFetch,
 ): Promise<DownloadOutcome> {
   const absUrl = resolveUrl(asset.url, site.baseOrigin)
   // The file name comes from the asset, which Discovery derived with
@@ -166,7 +167,7 @@ export async function downloadBatch(
   batchSize: number,
   site: DownloadSite,
   logger: Logger,
-  fetchImpl: DownloadFetch = fetch,
+  fetchImpl: DownloadFetch,
 ): Promise<DownloadOutcome[]> {
   const outcomes: DownloadOutcome[] = []
   for (let i = 0; i < assets.length; i += batchSize) {

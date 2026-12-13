@@ -55,9 +55,12 @@
 | Concern                                  | File |
 |------------------------------------------|------|
 | The two roots                            | `src/core/app-root.ts` |
-| Configuration (.env and `data/user.env`) | `src/core/config-read.ts` (the schema and the layered read), `src/core/config.ts` (the pipeline's eager constants) |
-| Data layout and its version marker       | `src/core/data-layout.ts` |
-| Logging                                  | `src/core/logger.ts` |
+| The composition root                     | `src/application/bootstrap.ts` (reads the configuration once, builds the client, the logger and the storage) |
+| Configuration (.env and `data/user.env`) | `src/infrastructure/config/config-read.ts` (the schema and the layered read), `src/infrastructure/config/config.ts` (the one read, and the value it returns) |
+| Data layout and its version marker       | `src/infrastructure/storage/data-layout.ts` |
+| The Gallery state file                   | `src/infrastructure/storage/gallery-state-file.ts` (the read/write mechanism) |
+| Logging                                  | `src/infrastructure/logging/logger.ts` |
+| The HTTP client                          | `src/infrastructure/http/http.ts` |
 | The pipeline's unit (ImageAsset)         | `src/core/assets/image-asset.ts` |
 | Wallpaper URL set / Site asset rules     | `src/core/wallpaper-url.ts` |
 | Gallery list request (site endpoint)     | `src/core/source/re1999/gallery-client.ts` |
@@ -72,7 +75,7 @@
 | Download                                 | `src/core/download/download.ts` |
 | The pre-commit branch guard              | `scripts/check-branch.mjs` |
 
-The tests mirror the modules they test under `tests/src/core/`; the document tests
-under `tests/docs/` guard the committed documents. CI runs `pnpm fmt:check`,
-`pnpm lint`, `pnpm typecheck` and `pnpm test`; there is no build and no release
-(ADR 0025).
+The tests mirror the modules they test under `tests/src/`, under the same
+directories as `src/`; the document tests under `tests/docs/` guard the committed
+documents. CI runs `pnpm fmt:check`, `pnpm lint`, `pnpm typecheck` and `pnpm test`;
+there is no build and no release (ADR 0025).

@@ -1,0 +1,64 @@
+// ── The Gallery state file's promise: no usable record is not an error ──
+//
+// The state rule (`src/core/gallery/gallery-state.ts`) says what the ids mean;
+// this storage mechanism says where they live and how a missing or superseded
+// file is read. The tolerance is the promise: a Run that has never written the
+// file, or one that meets a file from a newer program, becomes a first Run
+// rather than a crash.
+
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { GalleryState } from '../../../../src/core/gallery/gallery-state.js'
+import {
+  readGalleryState,
+  writeGalleryState,
+} from '../../../../src/infrastructure/storage/gallery-state-file.js'
+
+const dirs: string[] = []
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function stateFile(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gallery-'))
+  dirs.push(dir)
+  return path.join(dir, 'gallery-state.json')
+}
+
+const state: GalleryState = {
+  version: 1,
+  ids: [1011, 1012],
+  updatedAt: '2026-09-15T00:00:00.000Z',
+  runId: 'run-1',
+}
+
+describe('readGalleryState / writeGalleryState', () => {
+  it('round-trips through disk', () => {
+    const file = stateFile()
+    writeGalleryState(file, state)
+    expect(readGalleryState(file)).toEqual(state)
+  })
+
+  it('treats a missing file as "no record yet"', () => {
+    expect(readGalleryState(stateFile())).toBeNull()
+  })
+
+  it('tolerates a corrupt, foreign or superseded file instead of throwing', () => {
+    const file = stateFile()
+    for (const contents of [
+      'not json at all',
+      JSON.stringify({ hello: 'world' }),
+      JSON.stringify({ officialTotal: 1001, previousOfficialTotal: 1001 }),
+      JSON.stringify({ version: 1, ids: ['1012'] }),
+      JSON.stringify({ version: 2, ids: [1012] }),
+    ]) {
+      fs.writeFileSync(file, contents, 'utf8')
+      expect(readGalleryState(file)).toBeNull()
+    }
+  })
+})

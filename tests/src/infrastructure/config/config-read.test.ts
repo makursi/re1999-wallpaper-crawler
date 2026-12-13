@@ -5,14 +5,14 @@ import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 
-import type { ConfigValues } from '../../../src/core/config-read.js'
+import type { ConfigValues } from '../../../../src/infrastructure/config/config-read.js'
 import {
   configSourcesOf,
   parseConfig,
   readConfig,
   readLayeredConfig,
   siteConfig,
-} from '../../../src/core/config-read.js'
+} from '../../../../src/infrastructure/config/config-read.js'
 
 /** The one key a Run's `.env` must supply; every other key has a default. */
 const REQUIRED_ENV: NodeJS.ProcessEnv = {

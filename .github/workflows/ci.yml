@@ -39,7 +39,7 @@ jobs:
       # No `.env` is needed: the unit tests build their own configuration
       # inputs, and the end-to-end test spawns the real entry with both roots
       # injected and `BASE_ORIGIN` pointing at its own stub server. The child
-      # does import `src/core/config.ts`, so its configuration comes from the
+      # reads its configuration once, in `src/application/bootstrap.ts`, from the
       # environment this suite sets, never from a checked-in file.
 
       - name: Lint
