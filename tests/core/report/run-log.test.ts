@@ -320,7 +320,7 @@ describe('assessRun', () => {
     )
 
     expect(verdict.verdict).toBe('explained')
-    // Structured, not a sentence: the page lays it out in the reader's language.
+    // Structured, not a sentence: `check-run` lays it out in English.
     expect(verdict.explained).toEqual([{ kind: 'discovery-leak', urls: [leak] }])
   })
 

@@ -18,14 +18,14 @@
 //     Precedence is user > app > defaults, and the process environment still
 //     wins over every file, exactly as `dotenv/config` gave a Run before #78.
 //
-// The Console has to reach its page with no `.env` at all, and importing
-// `core/config.ts` *is* the parse — so the Console imports this module instead
-// (#57).
+// The split exists because importing `core/config.ts` *is* the parse (#57): this
+// module touches neither the disk nor the environment at import, so a test can
+// read a configuration without a Run.
 //
 // The schema lives here and only here. So do the data-relative defaults
-// (`siteConfig`), because a Console booting without any configuration still has
-// to read the same Mirror and Run log directory a Run would — both under the
-// injected data root (#80).
+// (`siteConfig`), because a read with no usable configuration still has to name
+// the same Mirror and Run log directory a Run would — both under the injected
+// data root (#80).
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -40,7 +40,8 @@ import { dataLayoutOf, IMAGES_DIR_NAME, LOG_DIR_NAME } from './data-layout.js'
 // ── configuration schema ──────────────────────────────────────────
 
 // The schema's defaults, named: `siteConfig` has to resolve the same directories
-// for a Console that never read a `.env`, so the fallbacks cannot be two literals.
+// for a read with no usable configuration, so the fallbacks cannot be two
+// literals.
 const DEFAULT_IMAGES_DIR = IMAGES_DIR_NAME
 const DEFAULT_LOG_DIR = LOG_DIR_NAME
 const DEFAULT_BATCH_SIZE = 4
@@ -96,7 +97,7 @@ export const DEFAULT_USER_AGENT =
 
 /** The two files a layered read consults, and the roots they sit under. */
 export interface ConfigSources {
-  /** The application root: the directory that holds `.env`, `core/` and `web/`. */
+  /** The application root: the directory that holds `.env` and `core/`. */
   appRoot: string
   /** The user's data directory, beside the application directory. */
   dataRoot: string
@@ -108,9 +109,9 @@ export interface ConfigSources {
 
 /**
  * Name the two configuration files under one application root. The data root
- * is an explicit parameter so a caller (the Console's entry, a test) can point
- * at a different layout; without one it is the sibling `data` directory the
- * package ships (#78; #80 moves the rest of the user's data there).
+ * is an explicit parameter so a caller (a test) can point at a different
+ * layout; without one it is the sibling `data` directory the source tree keeps
+ * (#78; #80 moves the rest of the user's data there).
  */
 export function configSourcesOf(appRoot: string, dataRoot?: string): ConfigSources {
   const resolvedAppRoot = path.resolve(appRoot)
@@ -160,8 +161,8 @@ export interface LayeredConfigRead {
   /**
    * One line for the startup log when the user layer contributed to a usable
    * configuration, or `null`. A user file that is missing, empty or malformed
-   * says nothing here: the Console's setup notice and the Run's own refusal are
-   * what explain an unusable configuration.
+   * says nothing here: the Run's own refusal is what explains an unusable
+   * configuration.
    */
   notice: string | null
 }
@@ -180,12 +181,11 @@ export interface LayeredConfigOptions {
  *
  * Degradation is deliberate and uniform: a missing file, an unreadable or
  * unparsable file, and a file that is missing a required key all come out as
- * `values: null`. The Console still boots and shows its setup notice; a Run
- * still fails at its own eager parse before it starts.
+ * `values: null`. A Run still fails at its own eager parse before it starts.
  *
- * The files are only parsed here, never loaded into `process.env`: a Console
- * that pre-loaded them once at boot could not see a correction without a
- * restart (#60).
+ * The files are only parsed here, never loaded into `process.env`: importing
+ * this module does not pin a configuration, so a correction is seen by the next
+ * read (#60).
  */
 export function readLayeredConfig(options: LayeredConfigOptions): LayeredConfigRead {
   const sources = configSourcesOf(options.appRoot, options.dataRoot)
@@ -212,9 +212,9 @@ export function readLayeredConfig(options: LayeredConfigOptions): LayeredConfigR
 // ── the tree-relative values ──────────────────────────────────────
 
 /**
- * Where a Run's data lives. Everything here has a default, which is what lets
- * the Console serve the Mirror, the Run log directory and the Gallery state
- * without any configuration.
+ * Where a Run's data lives. Everything here has a default, which is what lets a
+ * Run find the Mirror, the Run log directory and the Gallery state without any
+ * configuration.
  *
  * All of it is under the data directory, never the program's own files: a new
  * release replaces those wholesale, and the data is what must survive it (#80,
@@ -233,13 +233,13 @@ export interface SiteConfig {
 
 /**
  * Resolve a configuration against the application root and the data root.
- * `values === null` keeps the schema's defaults, so a Console with no usable
- * configuration still reads exactly the Mirror and log directory the Run would
+ * `values === null` keeps the schema's defaults, so a read with no usable
+ * configuration still names exactly the Mirror and log directory the Run would
  * write into, and never invents a second set of locations.
  *
  * `dataRoot` is an explicit parameter for the reason `core/app-root.ts` gives:
- * a source tree keeps its data at `<repo>/data`, and so does a released program
- * at `<root>/data`; the entry point names which root it is (#78, #117).
+ * a caller names the data directory, and the entry point names which root it is
+ * (#78, #117).
  */
 export function siteConfig(
   appRoot: string,
@@ -265,8 +265,8 @@ export function siteConfig(
 
 /**
  * The site's own Gallery list endpoint, derived from the origin so the two
- * cannot drift (docs/adr/0006). A `null` configuration is what makes the
- * Console's endpoint absent — there is no URL to build without an origin.
+ * cannot drift (docs/adr/0006). There is no URL to build without an origin, so
+ * the origin is required.
  */
 export function galleryListUrlOf(baseOrigin: string): string {
   return `${baseOrigin}${GALLERY_LIST_PATH}`

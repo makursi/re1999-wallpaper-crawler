@@ -23,9 +23,9 @@ describe('discoverFromList', () => {
     expect(discoverFromList(listOf(urls), 160).urls).toEqual(urls)
   })
 
-  // The report's browser-capture counters are kept — `check-run`, the Console
-  // and the run-log readers consume them — and re-pointed at the list, which is
-  // what actually carries those numbers now.
+  // The report's browser-capture counters are kept — `check-run` and the
+  // run-log readers consume them — and re-pointed at the list, which is what
+  // actually carries those numbers now.
   it('reports the list’s counters as the report’s Discovery block', () => {
     const urls = [`${CDN}/20260907/1012.jpg`, `${CDN}/20260907/1011.jpg`]
 

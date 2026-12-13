@@ -10,12 +10,6 @@ images/
 logs/
 .playwright/
 .playwright-cli/
-# The Console's build artifact, under its layer directory. Named by path rather
-# than as a bare `dist/`, because the layer owns it and a stray root-level
-# `dist/` would belong to nobody.
-web/dist/
-# The pre-#80 thumbnail cache; moved to data/cache/ after the first start.
-web/.console-cache/
 *.log
 .env
 .env.local

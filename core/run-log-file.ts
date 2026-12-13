@@ -1,17 +1,13 @@
-// ── The Run log directory, read the same way by both entries ────────
+// ── The Run log directory, as the filesystem sees it ────────────────
 //
-// Two readers have to answer the same two questions about the Run log directory
-// with the same code: `core/check-run.ts` (the agent-facing CLI) and
-// `web/server/run-log-source.ts` (the page's reader). Which `run-*.jsonl` (or
-// legacy `save-wallpapers-*.jsonl`) is newest, and whether a claimed new file is
-// on disk with a non-zero size. The verdict is `assessRun`'s, and the probe is
-// one of its *inputs*, so a drift between the two readers would make the page
-// and the command disagree about the same log — which the Console's spec says
-// must be structurally impossible (spec decision 16).
+// The two facts `core/check-run.ts` needs about the Run log directory: which
+// `run-*.jsonl` (or legacy `save-wallpapers-*.jsonl`) is newest, and whether a
+// claimed new file is on disk with a non-zero size. The verdict is
+// `assessRun`'s and the probe is one of its *inputs*, so the reading and the
+// verdict name the same log.
 //
 // It lives at the `core/` root on purpose: `core/report/**` is pure and keeps the
-// filesystem out of the verdict, and the pipeline must never import
-// `web/server/**`.
+// filesystem out of the verdict; this module is where that reading happens.
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
