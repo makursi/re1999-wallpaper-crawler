@@ -68,9 +68,17 @@ function configFor(appRoot: string, dataRoot: string): LoadedConfig {
   }
 }
 
-/** What the entry hands the service: the configuration, the storage and the migration. */
+/**
+ * What the entry hands the service: the configuration, the storage and the
+ * migration. The check never asks for the Mirror's size — that field of the same
+ * storage object serves the run entry — so it is `null` here.
+ */
 function bootstrappedOf(config: LoadedConfig): Bootstrapped {
-  return { config, storage: { readGalleryState, writeGalleryState }, migrated: [] }
+  return {
+    config,
+    storage: { readGalleryState, writeGalleryState, mirrorSizeBytes: () => null },
+    migrated: [],
+  }
 }
 
 /** The report the committed fixture log carries, parsed as data. */

@@ -17,12 +17,10 @@
 // does not change here — only where the orchestration lives.
 //
 // The Run's terminal summary is not this module's: the entry prints it
-// (`src/interfaces/cli/summary.ts`), and `mirrorSizeBytes` is the one fact the
-// summary needs from the filesystem, exposed here because `interfaces/` imports
-// `application/` only.
+// (`src/interfaces/cli/summary.ts`), and the Mirror's size — its one filesystem
+// fact — is the storage mechanism's, asked for by the entry after the Run.
 
 import * as fs from 'node:fs'
-import * as path from 'node:path'
 
 import type { Logger } from 'pino'
 
@@ -35,9 +33,9 @@ import { mergeGalleryStats, unavailableGalleryStats } from '../../core/gallery/g
 import type { RunContext, Stage } from '../../core/pipeline/stage.js'
 import type { DownloadOutcome, RunMeta, RunReport } from '../../core/report/report.js'
 import { buildRunReport, classifyOutcomes } from '../../core/report/report.js'
+import type { GalleryFetch } from '../../core/source/re1999/gallery-client.js'
 import { fetchGalleryList } from '../../core/source/re1999/gallery-client.js'
 import type { GalleryList } from '../../core/source/re1999/gallery-schema.js'
-import { isWallpaperFile } from '../../core/wallpaper-url.js'
 import type { LoadedConfig, RunBootstrap } from '../bootstrap.js'
 
 // A caller reaches the report's type through the service it calls, so an entry
@@ -79,9 +77,11 @@ function errorMessage(err: unknown): string {
 
 // ── stage 1: Discovery ──────────────────────────────────────────────
 
-/** What Discovery says: the site's list endpoint. */
+/** What Discovery takes: the site's list endpoint and the program's HTTP client. */
 interface DiscoveryInput {
   endpoint: string
+  /** The client the composition root built; this stage chooses no implementation. */
+  fetchImpl: GalleryFetch
 }
 
 /** What Discovery produced: the list it read, and the Run's Wallpaper assets. */
@@ -99,13 +99,13 @@ interface DiscoveryOutput {
  */
 const discoveryStage: Stage<DiscoveryInput, DiscoveryOutput> = {
   name: 'discovery',
-  async run({ endpoint }, context) {
+  async run({ endpoint, fetchImpl }, context) {
     context.logger.info('1. Asking the gallery list...')
     const startedAt = Date.now()
 
     let list: GalleryList | null
     try {
-      list = await fetchGalleryList({ endpoint })
+      list = await fetchGalleryList({ endpoint, fetchImpl })
       context.logger.info(`   Official list: ${list.total} entries`)
     } catch (err: unknown) {
       context.logger.warn({ err: errorMessage(err) }, 'gallery list unavailable')
@@ -144,10 +144,9 @@ const downloadStage: Stage<DownloadInput, DownloadOutcome[]> = {
 
 // ── stage 3: Report ─────────────────────────────────────────────────
 
-/** What the report needs: the list that answered, its Discovery and the outcomes. */
+/** What the report needs: what Discovery produced, and the download outcomes. */
 interface ReportInput {
-  list: GalleryList | null
-  discovery: DiscoveryResult
+  discovery: DiscoveryOutput
   outcomes: DownloadOutcome[]
 }
 
@@ -222,15 +221,15 @@ function raiseDefectWarnings(logger: Logger, report: RunReport): void {
  */
 const reportStage: Stage<ReportInput, RunReport> = {
   name: 'report',
-  async run({ list, discovery, outcomes }, context) {
+  async run({ discovery, outcomes }, context) {
     const finishedAt = new Date().toISOString()
     const metrics = classifyOutcomes(outcomes)
-    const gallery = refreshGalleryStats(context, finishedAt, list)
+    const gallery = refreshGalleryStats(context, finishedAt, discovery.list)
     const report = buildRunReport(context.meta, finishedAt, {
-      discovery: discovery.stats,
+      discovery: discovery.result.stats,
       metrics,
       gallery,
-      ...discovery.capture,
+      ...discovery.result.capture,
     })
 
     context.logger.info(report, 'run report')
@@ -276,29 +275,18 @@ export async function executeRun({
     },
   }
 
-  const { list, result } = await discoveryStage.run({ endpoint: config.galleryListUrl }, context)
+  const discovery = await discoveryStage.run(
+    { endpoint: config.galleryListUrl, fetchImpl: http },
+    context,
+  )
   // Nothing to download is the report's finding, not a reason to create a
   // Mirror: the empty Run still records its report and still refreshes the
   // Gallery state it can.
-  if (result.assets.length === 0) {
+  if (discovery.result.assets.length === 0) {
     logger.warn('No Wallpapers to download: the gallery list was not read.')
-    return reportStage.run({ list, discovery: result, outcomes: [] }, context)
+    return reportStage.run({ discovery, outcomes: [] }, context)
   }
 
-  const outcomes = await downloadStage.run({ assets: result.assets }, context)
-  return reportStage.run({ list, discovery: result, outcomes }, context)
-}
-
-/**
- * The Mirror's total size in bytes, counted with the Mirror's own name rule, or
- * `null` when there is no Mirror. It is the terminal summary's one filesystem
- * fact, and it lives here because `src/interfaces/cli/` may import
- * `application/` only: the summary formats the number, this module reads it.
- */
-export function mirrorSizeBytes(imagesDir: string): number | null {
-  if (!fs.existsSync(imagesDir)) return null
-  return fs
-    .readdirSync(imagesDir)
-    .filter(isWallpaperFile)
-    .reduce((bytes, name) => bytes + fs.statSync(path.join(imagesDir, name)).size, 0)
+  const outcomes = await downloadStage.run({ assets: discovery.result.assets }, context)
+  return reportStage.run({ discovery, outcomes }, context)
 }

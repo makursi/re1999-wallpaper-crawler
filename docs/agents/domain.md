@@ -38,12 +38,15 @@ source tree, and don't create one to match a template.
 │   ├── agents/             ← these files: how agents read the repo
 │   └── notes/              ← one design note per topic, in four fixed parts
 ├── src/                    ← the program's source root
-│   └── core/               ← the crawler
-│       ├── discovery/      ← the Gallery list, turned into the Run's URL set
-│       ├── download/       ← consumes the Wallpaper URL set, writes files
-│       ├── gallery/        ← the site's list, the mirror check, cross-Run memory
-│       └── report/         ← pure analysis: metrics, defects, the Run report
-├── scripts/                ← the pre-commit branch guard
+│   ├── interfaces/         ← argv, printing and the process exit code (the two entries)
+│   ├── application/        ← the use cases and the composition root
+│   ├── core/               ← the rules
+│   │   ├── discovery/      ← the Gallery list, turned into the Run's ImageAssets
+│   │   ├── download/       ← consumes the ImageAssets, writes files
+│   │   ├── gallery/        ← the Gallery state and the mirror check, cross-Run memory
+│   │   └── report/         ← pure analysis: metrics, defects, the Run report
+│   └── infrastructure/     ← the mechanisms: http, config, logging, storage
+├── scripts/                ← the one command and the pre-commit branch guard
 └── tests/                  ← the tests, mirroring src/ and docs/
 ```
 

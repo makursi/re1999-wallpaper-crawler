@@ -6,11 +6,14 @@
 // answer is three-state — clean, explained or defect — and never a boolean,
 // because the runbook asks the operator to judge facts a boolean throws away.
 //
-// The filesystem reads are this service's, not the entry's: `src/interfaces/cli/`
-// imports `application/` only, and "was the newest Run clean" is a question
-// about what those files say. The entry prints the result and owns the exit
-// code; the verdict itself stays in the pure module, so it is testable without a
-// filesystem and cannot drift from the Run log's shape.
+// The filesystem reads are this service's, not the entry's — not because an entry
+// may not read a file (`node:fs` is a built-in, outside the layer graph) but
+// because the two rules these reads state belong to `core/`: which log is newest
+// (`core/run-log-file.ts`) and what the log means (`core/report/run-log.ts`).
+// `interfaces/` may import `application/` only (ADR 0026), so those rules can
+// reach the entry only through this service. The entry prints the result and owns
+// the exit code; the verdict itself stays in the pure module, so it is testable
+// without a filesystem and cannot drift from the Run log's shape.
 //
 // Three readings the runbook insists on, encoded below and in the pure verdict:
 //   - a Run log that stops before its `run_report` is a defect in the log, not
