@@ -291,7 +291,6 @@ describe('siteConfig', () => {
       dataRoot,
       imagesDir: defaultImagesDir,
       logDir: path.join(dataRoot, 'logs'),
-      cacheDir: path.join(dataRoot, 'cache', 'thumbnails'),
       galleryStateFile: path.join(defaultImagesDir, '.gallery-state.json'),
     })
   })
@@ -318,7 +317,5 @@ describe('siteConfig', () => {
 
     expect(site.imagesDir.startsWith(projectRoot)).toBe(false)
     expect(site.logDir.startsWith(projectRoot)).toBe(false)
-    expect(site.cacheDir.startsWith(projectRoot)).toBe(false)
-    expect(site.cacheDir.startsWith(site.imagesDir)).toBe(false)
   })
 })

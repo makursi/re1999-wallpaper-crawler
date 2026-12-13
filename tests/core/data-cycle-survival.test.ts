@@ -6,7 +6,9 @@
 // (the Run logger, the Mirror mkdir, the downloads, the Gallery state write and
 // its reader), and then assert that every file that was there before is still
 // there, byte for byte, with the marker still in place. A Run may add and rewrite
-// its state; it may not make anything vanish.
+// its state; it may not make anything vanish. The fixture keeps the deleted
+// Console's thumbnail cache in the program directory: the migration leaves it
+// where it is, and the promise covers it too.
 //
 // This is not `core/main.ts` itself — that would go to the network — but it is
 // the Run's whole data layer, with the same modules and the same paths.
@@ -101,6 +103,8 @@ function seededInstallation(prefix: string): {
     }),
   )
   write(path.join('logs', 'run-2026-10-20T00-00-00.jsonl'), '{"type":"run_meta"}\n')
+  // The deleted Console's cache: the migration leaves it in the program
+  // directory, and the Run that follows must leave it there too.
   write(path.join('web', '.console-cache', 'thumbnails', '1000_existing.jpg'), 'thumb-before')
   write(path.join('data', 'user.env'), 'BATCH_SIZE=2\n')
 
@@ -128,9 +132,11 @@ const fetchImpl: DownloadFetch = async () => ({
 
 describe('a Run round trip over a temporary data directory', () => {
   it('adds and rewrites, but never removes, a single pre-existing file', async () => {
-    const { dataRoot, data } = seededInstallation('data-run-survival-')
+    const { appRoot, dataRoot, data } = seededInstallation('data-run-survival-')
     const before = snapshot(dataRoot)
+    const beforeApp = snapshot(appRoot)
     expect(before.size).toBeGreaterThan(0)
+    expect(beforeApp.size).toBeGreaterThan(0)
 
     // 1. The Run logger opens the log directory and writes a record.
     const logger = createLogger(data.logDir)
@@ -175,10 +181,16 @@ describe('a Run round trip over a temporary data directory', () => {
 
     // The promise: every file that existed before still exists. Only the
     // Gallery state is rewritten (a state file, forward-only); everything else,
-    // the marker and the cache's old thumb included, is byte-identical.
+    // the marker included, is byte-identical.
     const after = snapshot(dataRoot)
     expectSurvivors(before, after, [path.join('images', '.gallery-state.json')])
     expect(after.get('layout.json')?.toString()).toContain(`"version": ${DATA_LAYOUT_VERSION}`)
+    // The old cache directory stayed in the program directory, untouched, and
+    // the Run created nothing beside it.
+    const consoleCache = path.join('web', '.console-cache', 'thumbnails', '1000_existing.jpg')
+    expect(beforeApp.has(consoleCache)).toBe(true)
+    expect(snapshot(appRoot).has(consoleCache)).toBe(true)
+    expectSurvivors(beforeApp, snapshot(appRoot))
 
     // And a second start is a no-op: no migration, no marker rewrite.
     const again = ensureDataLayout({

@@ -226,8 +226,6 @@ export interface SiteConfig {
   dataRoot: string
   imagesDir: string
   logDir: string
-  /** `<data>/cache/thumbnails`; disposable, and outside the Mirror (ADR 0010). */
-  cacheDir: string
   galleryStateFile: string
 }
 
@@ -256,7 +254,6 @@ export function siteConfig(
     dataRoot: layout.dataRoot,
     imagesDir: layout.imagesDir,
     logDir: layout.logDir,
-    cacheDir: layout.cacheDir,
     // The cross-run memory of the list, kept beside the mirror it describes
     // (docs/adr/0006); not a log, and deleted together with `images/`.
     galleryStateFile: layout.galleryStateFile,

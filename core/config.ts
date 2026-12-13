@@ -57,7 +57,7 @@ for (const [key, value] of Object.entries(layered.env)) {
 /** The application root: where `.env` lives. */
 export { APP_ROOT }
 
-/** The user's data directory: the Mirror, the Run logs, the cache and `user.env`. */
+/** The user's data directory: the Mirror, the Run logs and `user.env`. */
 export { DATA_ROOT }
 
 /** The one startup line saying the user's overrides were loaded, or `null`. */
