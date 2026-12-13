@@ -252,4 +252,4 @@ list carries the whole inventory, so a Run's URL set is complete by construction
   file with them keeps working and the keys simply mean nothing.
 - **The list endpoint is undocumented**: a short or capped response is refused
   (`parseGalleryList`), not reported as "new" or "missing". The failure mode is
-  loud: `gallerySourceUnavailable` + exit 1 from `check-run`.
+  loud: `gallerySourceUnavailable` + exit 1 from `pnpm wallpaper check`.

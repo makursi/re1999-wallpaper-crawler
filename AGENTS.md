@@ -6,8 +6,9 @@ Wallpaper scraper for [Bluepoch](https://re.bluepoch.com). A Run asks the site's
 own Gallery list for every Wallpaper URL in one unauthenticated request, then
 downloads them in parallel into the data directory. There is no browser in the
 pipeline: no Chrome, no `@playwright/cli`, no session (ADR 0018). The program is
-the repository: `pnpm core:run` runs a Run and `pnpm check-run` reads what it
-left behind. There is no build, no release, no packaged install and no page.
+the repository: `pnpm wallpaper run` runs a Run and `pnpm wallpaper check` reads
+what it left behind. There is no build, no release, no packaged install and no
+page.
 
 ## Prerequisites
 
@@ -32,8 +33,8 @@ the change is held to.
 
 | Task | Command |
 |------|---------|
-| Scrape wallpapers | `pnpm core:run` (`tsx src/core/main.ts`) |
-| Check the newest Run | `pnpm check-run` (`tsx src/core/check-run.ts`) |
+| Scrape wallpapers | `pnpm wallpaper run` (`tsx scripts/wallpaper.ts run`) |
+| Check the newest Run | `pnpm wallpaper check` (`tsx scripts/wallpaper.ts check`) |
 | Tests | `pnpm test` (`vitest run`) |
 | Typecheck | `pnpm typecheck` (`tsc --noEmit`) |
 | Lint | `pnpm lint` (`oxlint --type-aware .`) |
@@ -201,9 +202,9 @@ here: this file keeps what a first command needs.
   source of truth and not a second statement here; `.editorconfig` states the
   editor defaults for the files oxfmt does not reach.
 - TypeScript strict mode, ESM module system, run via `tsx` at run time
-  (ADR 0003): `pnpm core:run` executes `src/core/main.ts`, and nothing bundles or
-  transpiles ahead of it.
-- A CLI entry is glue: `src/core/main.ts` and `src/core/check-run.ts` own the process's
-  filesystem reads and its exit code, and the logic that can be wrong lives in a
-  pure module with a test beside it. Keep the split — the verdict is
-  `src/core/report/run-log.ts`, not the CLI.
+  (ADR 0003): `pnpm wallpaper run` dispatches `src/interfaces/cli/main.ts`, and
+  nothing bundles or transpiles ahead of it.
+- A CLI entry is glue: `src/interfaces/cli/main.ts` and
+  `src/interfaces/cli/check-run.ts` own the process's printing and its exit
+  code, and the logic that can be wrong lives in a module with a test beside it.
+  Keep the split — the verdict is `src/core/report/run-log.ts`, not the CLI.

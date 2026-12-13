@@ -4,11 +4,12 @@
 
 - **Discovery** — asks the site's Gallery list and turns it into the Run's
   Wallpaper assets, each with the Gallery's own id, URL and file name.
-  Owns: `src/core/discovery/discovery.ts`; orchestrated by `src/core/main.ts` (step 1),
-  with the list request itself in Gallery tracking's
+  Owns: `src/core/discovery/discovery.ts`; orchestrated by RunService's Discovery
+  stage (`src/application/services/run.service.ts`), with the list request itself in Gallery tracking's
   `src/core/source/re1999/gallery-client.ts`. Vocabulary in CONTEXT.md → Discovery.
 - **Download** — consumes Discovery's Wallpaper assets and writes files to disk.
-  Owns: `src/core/download/download.ts`; orchestrated by `src/core/main.ts` (step 2).
+  Owns: `src/core/download/download.ts`; orchestrated by RunService's Download
+  stage.
   Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
   check against the data directory's `images/`, and the cross-run memory of
@@ -16,9 +17,8 @@
   Owns: `src/core/source/re1999/gallery-client.ts` (the list request) and
   `src/core/source/re1999/gallery-schema.ts` (its payload and completeness),
   `src/core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`);
-  `src/core/main.ts` fetches the list once as the Run's Discovery (step 1) and
-  writes the state at the end of the Run (step 3). Vocabulary in CONTEXT.md →
-  Gallery tracking.
+  RunService fetches the list once as the Run's Discovery and writes the state
+  at the end of the Run. Vocabulary in CONTEXT.md → Gallery tracking.
 - **Wallpaper URL set** (shared) — the vocabulary for what counts as a
   Wallpaper lives in `src/core/wallpaper-url.ts`; the file names Discovery gives
   each asset, the mirror check and the report's Site asset false-positive check
@@ -45,8 +45,8 @@
 - **Gallery list → Discovery**: one Run's URL set is the list, so
   `discovery.coverage` was always `1` when the list was read and `null` when it
   was not; #161 retired the key, because it could not vary (ADR 0018).
-- **Run → Run log → `check-run`**: a Run writes one JSONL log
-  (`<data>/logs/run-<runId>.jsonl`), and `check-run` reads the newest to print the
+- **Run → Run log → `pnpm wallpaper check`**: a Run writes one JSONL log
+  (`<data>/logs/run-<runId>.jsonl`), and the check command reads the newest to print the
   verdict from the report it carries, so a Run is known by its log rather than by
   a handle (ADR 0007, ADR 0009).
 
@@ -69,8 +69,11 @@
 | Analysis/report                          | `src/core/report/report.ts` |
 | Run log reader and verdict               | `src/core/report/run-log.ts` |
 | Newest Run log and the file probe        | `src/core/run-log-file.ts` |
-| Orchestration (the Run entry)            | `src/core/main.ts` |
-| The verdict entry                        | `src/core/check-run.ts` |
+| The pipeline contract (types only)       | `src/core/pipeline/stage.ts` |
+| Orchestration (RunService)               | `src/application/services/run.service.ts` |
+| The verdict's use case (VerdictService)  | `src/application/services/verdict.service.ts` |
+| The two CLI entries (glue)               | `src/interfaces/cli/main.ts`, `src/interfaces/cli/check-run.ts` |
+| The one command                          | `scripts/wallpaper.ts` (dispatches `run` or `check`) |
 | Discovery (the list → the Run's assets)  | `src/core/discovery/discovery.ts` |
 | Download                                 | `src/core/download/download.ts` |
 | The pre-commit branch guard              | `scripts/check-branch.mjs` |
