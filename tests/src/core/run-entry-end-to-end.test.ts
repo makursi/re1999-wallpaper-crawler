@@ -79,7 +79,7 @@ interface Stub {
 
 /**
  * The site, faked. It answers the Gallery list with the exact payload shape
- * `src/core/gallery/gallery-source.ts` validates (a wrong shape is refused, not
+ * `src/core/source/re1999/gallery-schema.ts` validates (a wrong shape is refused, not
  * tolerated), and answers each Wallpaper URL with the bytes the Mirror must
  * later hold. It binds an ephemeral port on loopback only.
  */

@@ -9,9 +9,9 @@
 // Wallpaper", but no longer sit on the Run's path — the list is the authority on
 // what a Wallpaper is, and a captured URL no longer exists to filter.
 
-import { falsePositivesAmong } from '../gallery/gallery-source.js'
-import type { GalleryList } from '../gallery/gallery-source.js'
 import type { CaptureAudit, DiscoveryStats } from '../report/report.js'
+import { falsePositivesAmong } from '../source/re1999/gallery-schema.js'
+import type { GalleryList } from '../source/re1999/gallery-schema.js'
 
 /** What one Run's Discovery produced. */
 export interface DiscoveryResult {

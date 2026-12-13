@@ -23,7 +23,6 @@ import type { DataLayout } from '../../../src/core/data-layout.js'
 import { DATA_LAYOUT_VERSION, ensureDataLayout } from '../../../src/core/data-layout.js'
 import type { DownloadFetch, DownloadSite } from '../../../src/core/download/download.js'
 import { downloadBatch } from '../../../src/core/download/download.js'
-import type { GalleryList } from '../../../src/core/gallery/gallery-source.js'
 import {
   mergeGalleryStats,
   readGalleryState,
@@ -31,6 +30,7 @@ import {
 } from '../../../src/core/gallery/gallery-state.js'
 import { createLogger } from '../../../src/core/logger.js'
 import { createFileProbe, newestRunLogName } from '../../../src/core/run-log-file.js'
+import type { GalleryList } from '../../../src/core/source/re1999/gallery-schema.js'
 
 const roots: string[] = []
 
