@@ -23,11 +23,11 @@ import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { discoverFromList } from '../../../../src/core/discovery/discovery.js'
-import type { GalleryList } from '../../../../src/core/gallery/gallery-source.js'
 import type { GalleryState, GalleryStats } from '../../../../src/core/gallery/gallery-state.js'
 import type { RunMeta } from '../../../../src/core/report/report.js'
 import { buildRunReport, classifyOutcomes } from '../../../../src/core/report/report.js'
 import { assessRun, parseRunReport } from '../../../../src/core/report/run-log.js'
+import type { GalleryList } from '../../../../src/core/source/re1999/gallery-schema.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
 
@@ -123,8 +123,8 @@ describe('a list-driven Run report', () => {
     const report = buildRunReport(META, FINISHED_AT, {
       discovery: discovery.stats,
       metrics: classifyOutcomes([
-        { kind: 'skipped', url: discovery.urls[0], filename: '1012.jpg' },
-        { kind: 'skipped', url: discovery.urls[1], filename: '1011.jpg' },
+        { kind: 'skipped', url: discovery.assets[0].url, filename: '1012.jpg' },
+        { kind: 'skipped', url: discovery.assets[1].url, filename: '1011.jpg' },
       ]),
       gallery: NO_GAP,
       ...discovery.capture,

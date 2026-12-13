@@ -3,7 +3,9 @@
 // Download used to reuse the Browser session's cookies. The Gallery list and the
 // CDN both answer anonymously (ADR 0006), so the cookie path is gone and what
 // remains is the contract these tests pin: UA + Referer, one 403 retry with full
-// browser headers, and the outcome shape `classifyOutcomes` reads.
+// browser headers, and the outcome shape `classifyOutcomes` reads. The input is
+// an `ImageAsset` (#158): Download writes the asset's own `filename`, so the
+// Gallery id never decides a path and the Mirror skip never keys on it.
 //
 // Everything is injected — a fake fetch and a temporary directory — so no test
 // reaches the network or the repository's Mirror.
@@ -15,6 +17,7 @@ import * as path from 'node:path'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { ImageAsset } from '../../../../src/core/assets/image-asset.js'
 import type { DownloadFetch, DownloadSite } from '../../../../src/core/download/download.js'
 import { downloadBatch, downloadFile, downloadOne } from '../../../../src/core/download/download.js'
 
@@ -25,6 +28,13 @@ const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PIC
 const SITE: DownloadSite = {
   baseOrigin: 'https://re.bluepoch.com',
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) test-agent',
+}
+
+/** What Discovery hands Download: the Gallery's id, the URL and the file name. */
+const ASSET: ImageAsset = {
+  id: 1001,
+  url: `${CDN}/20260907/1012.jpg`,
+  filename: '1012.jpg',
 }
 
 const roots: string[] = []
@@ -118,21 +128,40 @@ describe('downloadOne', () => {
       return new Response('bytes', { status: 200 })
     }
 
-    const outcome = await downloadOne(`${CDN}/20260907/1012.jpg`, dir, SITE, logger, fetchImpl)
+    const outcome = await downloadOne(ASSET, dir, SITE, logger, fetchImpl)
 
     expect(outcome).toEqual({
       kind: 'skipped',
-      url: `${CDN}/20260907/1012.jpg`,
+      url: ASSET.url,
       filename: '1012.jpg',
     })
     expect(calls).toBe(0)
+  })
+
+  it('keys the Mirror on wallpaperNameOf, not on the Gallery id', async () => {
+    const dir = scratch()
+    // The Gallery numbers the entry 42; the site serves it as 1012.jpg. The
+    // Mirror compares file names, so the id never becomes a path.
+    const asset: ImageAsset = { id: 42, url: `${CDN}/20260907/1012.jpg`, filename: '1012.jpg' }
+    const { fetchImpl, calls } = scripted(200)
+
+    const first = await downloadOne(asset, dir, SITE, logger, fetchImpl)
+
+    expect(first).toMatchObject({ kind: 'ok', filename: '1012.jpg' })
+    expect(fs.readdirSync(dir)).toEqual(['1012.jpg'])
+
+    // The next Run sees the same name on disk and skips it without a request.
+    const next = await downloadOne(asset, dir, SITE, logger, fetchImpl)
+
+    expect(next).toEqual({ kind: 'skipped', url: asset.url, filename: '1012.jpg' })
+    expect(calls).toHaveLength(1)
   })
 
   it('reports a failure that survived the 403 retry as retried', async () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(403, 403)
 
-    const outcome = await downloadOne(`${CDN}/20260907/1012.jpg`, dir, SITE, logger, fetchImpl)
+    const outcome = await downloadOne(ASSET, dir, SITE, logger, fetchImpl)
 
     expect(calls).toHaveLength(2)
     expect(outcome).toMatchObject({
@@ -149,7 +178,13 @@ describe('downloadOne', () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(200)
 
-    const outcome = await downloadOne('/pictures/1012.jpg', dir, SITE, logger, fetchImpl)
+    const outcome = await downloadOne(
+      { id: 1002, url: '/pictures/1012.jpg', filename: '1012.jpg' },
+      dir,
+      SITE,
+      logger,
+      fetchImpl,
+    )
 
     expect(calls[0].url).toBe(`${SITE.baseOrigin}/pictures/1012.jpg`)
     expect(outcome).toMatchObject({ kind: 'ok', url: `${SITE.baseOrigin}/pictures/1012.jpg` })
@@ -164,7 +199,7 @@ describe('downloadBatch', () => {
     const { fetchImpl } = scripted(200, 404)
 
     const outcomes = await downloadBatch(
-      [`${CDN}/20260907/1012.jpg`, `${CDN}/20260907/1011.jpg`],
+      [ASSET, { id: 1002, url: `${CDN}/20260907/1011.jpg`, filename: '1011.jpg' }],
       dir,
       1,
       SITE,

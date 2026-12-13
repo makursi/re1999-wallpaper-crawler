@@ -20,16 +20,21 @@ src/                             — the program's source root
     ├── check-run.ts             — the verdict CLI: newest Run log + Gallery state + file probe → print, exit 0/1
     ├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
     ├── run-log-file.ts          — the newest Run log's name and the file probe, the verdict's filesystem input (unit-tested)
+    ├── assets/
+    │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download writes; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
     ├── discovery/
-    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's URL set, the report's Discovery counters and the Site asset check (the list request itself stays in gallery-source.ts; unit-tested)
+    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
     ├── download/
-    │   └── download.ts          — parallel batch downloads via undici (injected client and site inputs), no session, 403 retry (unit-tested)
+    │   └── download.ts          — parallel batch downloads of the Run's ImageAssets via undici (injected client and site inputs), no session, 403 retry (unit-tested)
     ├── gallery/
-    │   ├── gallery-source.ts    — the site's gallery list endpoint: fetch + validate (unit-tested)
     │   └── gallery-state.ts     — cross-run id set + mirror check, writes <data>/images/.gallery-state.json (unit-tested)
-    └── report/
-        ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
-        └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
+    ├── report/
+    │   ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
+    │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
+    └── source/
+        └── re1999/
+            ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError (unit-tested)
+            └── gallery-schema.ts — the list payload's zod schema, parseGalleryList, and the short-page refusal; officialNamesOf and falsePositivesAmong (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
 │   └── core/                — the crawler's tests
@@ -41,18 +46,23 @@ tests/                       — mirrors the sources it tests
 │       ├── run-entry-end-to-end.test.ts
 │       ├── run-log-file.test.ts
 │       ├── wallpaper-url.test.ts
+│       ├── assets/
+│       │   └── image-asset.test.ts
 │       ├── discovery/
 │       │   └── discovery.test.ts
 │       ├── download/
 │       │   └── download.test.ts
 │       ├── gallery/
-│       │   ├── gallery-source.test.ts
 │       │   └── gallery-state.test.ts
-│       └── report/
-│           ├── fixtures/          — the two Run logs the tolerance is pinned on: written before and after the report's retirement (#161)
-│           ├── list-run-report.test.ts
-│           ├── report.test.ts
-│           └── run-log.test.ts
+│       ├── report/
+│       │   ├── fixtures/          — the two Run logs the tolerance is pinned on: written before and after the report's retirement (#161)
+│       │   ├── list-run-report.test.ts
+│       │   ├── report.test.ts
+│       │   └── run-log.test.ts
+│       └── source/
+│           └── re1999/
+│               ├── gallery-client.test.ts
+│               └── gallery-schema.test.ts
 └── docs/                    — the tests whose subject is a committed document, not source
     ├── adr-index.test.ts    — every ADR in docs/adr/ has an index line, and every line names one (#109)
     ├── readme-styleguide.test.ts — the README style guide is committed and the steering file points at it (#125)

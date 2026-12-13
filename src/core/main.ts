@@ -20,8 +20,6 @@ import { ensureDataLayout } from './data-layout.js'
 import type { DiscoveryResult } from './discovery/discovery.js'
 import { discoverFromList } from './discovery/discovery.js'
 import { downloadBatch } from './download/download.js'
-import type { GalleryList } from './gallery/gallery-source.js'
-import { fetchGalleryList } from './gallery/gallery-source.js'
 import type { GalleryStats } from './gallery/gallery-state.js'
 import {
   mergeGalleryStats,
@@ -32,6 +30,8 @@ import {
 import { createLogger } from './logger.js'
 import type { DownloadOutcome, RunMeta, RunReport } from './report/report.js'
 import { buildRunReport, classifyOutcomes } from './report/report.js'
+import { fetchGalleryList } from './source/re1999/gallery-client.js'
+import type { GalleryList } from './source/re1999/gallery-schema.js'
 import { isWallpaperFile } from './wallpaper-url.js'
 
 // ── helpers ────────────────────────────────────────────────────────
@@ -249,25 +249,25 @@ async function main() {
   if (USER_CONFIG_NOTICE !== null) logger.info(USER_CONFIG_NOTICE)
 
   // 1. Discovery. One unauthenticated request carries the whole gallery, so
-  // every Run starts from the same complete URL set the site lists (#76).
+  // every Run starts from the same complete Wallpaper set the site lists (#76).
   logger.info('1. Asking the gallery list...')
   const discoveryStartedAt = Date.now()
   const galleryList = await loadGalleryList(logger)
   const discovery = discoverFromList(galleryList, Date.now() - discoveryStartedAt)
-  logger.info(`   Wallpapers to download: ${discovery.urls.length}`)
+  logger.info(`   Wallpapers to download: ${discovery.assets.length}`)
 
-  if (discovery.urls.length === 0) {
+  if (discovery.assets.length === 0) {
     logger.warn('No Wallpapers to download: the gallery list was not read.')
     printSummary(logger, finishRun(logger, meta, discovery, [], galleryList))
     return
   }
 
-  // 2. Download every URL in the list.
+  // 2. Download every asset in the list.
   logger.info('2. Downloading images...')
   fs.mkdirSync(IMAGES_DIR, { recursive: true })
 
   const outcomes = await downloadBatch(
-    discovery.urls,
+    discovery.assets,
     IMAGES_DIR,
     BATCH_SIZE,
     { baseOrigin: BASE_ORIGIN, userAgent: USER_AGENT },

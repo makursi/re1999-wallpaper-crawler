@@ -52,7 +52,7 @@ export interface DiscoveryStats {
   converged: boolean
   /** The URLs the one list response carried (deduplicated). */
   networkCount: number
-  /** The Wallpaper URL set the Run downloads — the list's own URLs. */
+  /** The Wallpaper set the Run downloads — the list's own entries. */
   combinedCount: number
   /** How long the list request took. */
   discoveryDurationMs: number
