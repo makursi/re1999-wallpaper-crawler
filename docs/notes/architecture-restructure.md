@@ -61,9 +61,11 @@ record, and each line below names the slice or record it became.
   check that has only ever been green has not been tested. The rule is also
   written into ADR 0026 and later into `docs/agents/architecture.md`. (#162)
 - **The report's writer stops, its reader stays tolerant.** The four always-zero
-  Discovery fields, `discovery.coverage`, the Site asset section and the two
-  always-empty defect keys leave the writer; `parseRunReport` keeps accepting
-  them, so an old Run log still yields a report and still produces a verdict.
+  Discovery fields, `discovery.coverage`, the Site asset section and
+  `defects.discoveryLeak` leave the writer; `defects.siteAssetFalsePositive`
+  survives, because its `null` still means "not checked" and the run-log reader
+  ties it to the Mirror gap's. `parseRunReport` keeps accepting the retired
+  keys, so an old Run log still yields a report and still produces a verdict.
   No `reportVersion` key: the report's version is the repository's. (#161)
 - **`gallery-source.ts` splits in two.** A client (request, timeout, failure
   normalisation) and a schema (the payload's shape, its parse, and the short-page

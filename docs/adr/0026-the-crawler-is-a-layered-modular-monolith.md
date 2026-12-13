@@ -171,6 +171,10 @@ The writer stops emitting every key that cannot carry a value: the four
 always-zero Discovery counters, `discovery.coverage`, the Site asset section,
 and `defects.discoveryLeak`, whose list is always empty.
 
+The terminal summary lost its `Discovery coverage` line with the key that fed
+it, and the Gallery total it still prints is the Gallery list's own count, not a
+count of local files.
+
 `defects.siteAssetFalsePositive` is **not** retired. It is still written — as
 `{count: 0, urls: []}` whenever the Gallery list was read, and as `null` when it
 was not — so it carries a value that varies: `null` means "not checked", and the
