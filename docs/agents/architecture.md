@@ -23,14 +23,14 @@ src/                             — the program's source root
     ├── assets/
     │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download writes; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
     ├── discovery/
-    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set and the report's counters/capture audit (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
+    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
     ├── download/
     │   └── download.ts          — parallel batch downloads of the Run's ImageAssets via undici (injected client and site inputs), no session, 403 retry (unit-tested)
     ├── gallery/
     │   └── gallery-state.ts     — cross-run id set + mirror check, writes <data>/images/.gallery-state.json (unit-tested)
     ├── report/
     │   ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
-    │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict (unit-tested)
+    │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
     └── source/
         └── re1999/
             ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError (unit-tested)
@@ -55,6 +55,7 @@ tests/                       — mirrors the sources it tests
 │       ├── gallery/
 │       │   └── gallery-state.test.ts
 │       ├── report/
+│       │   ├── fixtures/          — the two Run logs the tolerance is pinned on: written before and after the report's retirement (#161)
 │       │   ├── list-run-report.test.ts
 │       │   ├── report.test.ts
 │       │   └── run-log.test.ts

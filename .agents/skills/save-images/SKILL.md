@@ -73,11 +73,11 @@ verbatim and separating the routine classes from the rest:
 
 - `clean` (exit 0) — no defect at all.
 - `explained` (exit 0) — only a `discoveryLeak` whose leaked URLs are **all**
-  also in the report's `siteAssets.urls` (the subset rule; only older logs can
-  produce one, since #76 records an empty leak), or only extra files on the
-  Mirror (`mirrorGap.extra`, the routine retired-art case). They are still
-  printed and named, so the decision gets recorded; the verdict only keeps them
-  from reading as failures.
+  also in the report's `siteAssets.urls` (the subset rule; only a log written
+  before #161 still carries both keys, and its leak is empty because #76 had
+  stopped producing one), or only extra files on the Mirror (`mirrorGap.extra`,
+  the routine retired-art case). They are still printed and named, so the
+  decision gets recorded; the verdict only keeps them from reading as failures.
 - `defect` (exit 1) — anything else, including a missing `run_report`, a Gallery
   state whose `runId` does not match (or an unreadable one), a claimed new file
   the check rejects, and every not-checked reading.
@@ -98,11 +98,14 @@ crawl (#76) and are context, never a verdict input.
 Judge the report block by block:
 
 - **Discovery**: `discovery.converged` is now "the gallery list answered", and
-  `discovery.coverage` is `1` whenever it did — the URL set *is* the list, so the
-  old 18–45% screening number is retired (ADR 0018). `combinedCount` equals the
-  list's entry count (shown next to `gallery.officialTotal`);
-  `stableRounds`, `totalIdleSec`, `domCount` and `thumbnailsClicked` are `0` by
-  construction. `coverage: null` means the list was not read, which also sets
+  `combinedCount` equals the list's entry count (shown next to
+  `gallery.officialTotal`); `networkCount` is the deduplicated URL count and
+  `discoveryDurationMs` the list request's time. A log written before #161 also
+  carries `coverage` (`1` whenever the list was read — the URL set *is* the
+  list, so the old 18–45% screening number is retired, ADR 0018) and the four
+  zero counters (`stableRounds`, `totalIdleSec`, `domCount`,
+  `thumbnailsClicked`); the current writer emits neither. A `coverage: null` in
+  an old log means the list was not read, which also sets
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
   `download.rescueRate` = 403s rescued by retry, `download.failed`,
@@ -122,18 +125,21 @@ Judge the report block by block:
     (`count`/`files`: Wallpapers we do not have) and `extraOnDisk`
     (`count`/`files`: files the list does not contain). Both 0 means the copy
     matches; `null` means it could not be checked.
-- **Site assets**: `siteAssets.count` / `siteAssets.urls` — always `{0, []}`
-  since #76, because nothing captures a URL to filter. `download.total` is
-  therefore the list's count, and `defects.siteAssetFalsePositive` is the vacuous
-  `{count: 0, urls: []}` whenever the list was read (`null` when it was not).
-  `defects.discoveryLeak` is likewise always empty; a non-empty one in an old log
-  predates #76.
-- **Defects**, auto-detected in `defects`, one class each: `discoveryLeak`,
-  `nonConverged`, `emptyResult`, `persistentFailures`, `emptyFiles`,
-  `siteAssetFalsePositive`, `gallerySourceUnavailable`, `mirrorGap`. Reading
-  them: `nonConverged` / `emptyResult` now mean the gallery list did not answer —
-  read whether `gallerySourceUnavailable` is set, then check the endpoint by
-  hand. `persistentFailures` / `emptyFiles` are Download-side, and a
+- **Site assets**: `siteAssets` left the report in #161, so a new report has no
+  such key; only a log written before it carries `siteAssets.count` /
+  `siteAssets.urls`, always `{0, []}` since #76 because nothing captures a URL to
+  filter. `download.total` is therefore the list's count, and
+  `defects.siteAssetFalsePositive` is the vacuous `{count: 0, urls: []}` whenever
+  the list was read (`null` when it was not). `defects.discoveryLeak` went with
+  `siteAssets`: an old log's is always empty, because #76 had stopped producing
+  one.
+- **Defects**, auto-detected in `defects`, one class each: `nonConverged`,
+  `emptyResult`, `persistentFailures`, `emptyFiles`, `siteAssetFalsePositive`,
+  `gallerySourceUnavailable`, `mirrorGap` — plus `discoveryLeak`, which only a
+  log written before #161 carries. Reading them: `nonConverged` / `emptyResult`
+  now mean the gallery list did not answer — read whether
+  `gallerySourceUnavailable` is set, then check the endpoint by hand.
+  `persistentFailures` / `emptyFiles` are Download-side, and a
   `download.statusHistogram` full of 403s points at the CDN's header policy (the
   403 retry), not at a session: no Cookie header is sent any more.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was

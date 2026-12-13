@@ -3,7 +3,7 @@
 // A Run used to render the page and capture image traffic. The list endpoint
 // already carries every `pictureUrl`, so Discovery became one request: these
 // tests pin what that means for the assets the Run downloads and for the report
-// fields the browser capture used to fill.
+// fields that remain after #161 retired the browser capture's counters.
 
 import { describe, expect, it } from 'vitest'
 
@@ -38,9 +38,9 @@ describe('discoverFromList', () => {
     )
   })
 
-  // The report's browser-capture counters are kept — `check-run` and the
-  // run-log readers consume them — and re-pointed at the list, which is what
-  // actually carries those numbers now.
+  // The counters that survive describe the one list request; the browser-era
+  // ones (`stableRounds`, `totalIdleSec`, `domCount`, `thumbnailsClicked`) and
+  // `coverage` left the report in #161.
   it('reports the list’s counters as the report’s Discovery block', () => {
     const urls = [`${CDN}/20260907/1012.jpg`, `${CDN}/20260907/1011.jpg`]
 
@@ -48,21 +48,14 @@ describe('discoverFromList', () => {
       // One request that carries the whole inventory either completed or did
       // not; there is no settling loop left whose rounds could be counted.
       converged: true,
-      stableRounds: 0,
-      totalIdleSec: 0,
       // The list response carried every entry, and nothing came from a DOM.
       networkCount: 2,
-      domCount: 0,
       combinedCount: 2,
-      // No thumbnails were clicked: there is no page.
-      thumbnailsClicked: 0,
       discoveryDurationMs: 160,
-      // The URL set *is* the list, so the coverage gate reads 1 by construction.
-      coverage: 1,
     })
   })
 
-  it('reports an unavailable list as no assets and an unknown coverage', () => {
+  it('reports an unavailable list as no assets and no counters', () => {
     // There is no capture to fall back on any more: without the list a Run has
     // nothing to download, and the report says so instead of guessing.
     const result = discoverFromList(null, 25)
@@ -70,14 +63,9 @@ describe('discoverFromList', () => {
     expect(result.assets).toEqual([])
     expect(result.stats).toEqual({
       converged: false,
-      stableRounds: 0,
-      totalIdleSec: 0,
       networkCount: 0,
-      domCount: 0,
       combinedCount: 0,
-      thumbnailsClicked: 0,
       discoveryDurationMs: 25,
-      coverage: null,
     })
   })
 
@@ -87,7 +75,7 @@ describe('discoverFromList', () => {
     // read, so there was something to check, and the empty capture contains no
     // dropped URL that could be a Wallpaper. `null` stays reserved for the
     // unavailable list, the same way the Mirror gap uses it.
-    expect(listed.capture).toEqual({ leakedUrls: [], siteAssets: [], siteAssetFalsePositive: [] })
+    expect(listed.capture).toEqual({ siteAssetFalsePositive: [] })
     // Without the list there is nothing to check and nothing was checked.
     expect(discoverFromList(null, 25).capture.siteAssetFalsePositive).toBeNull()
   })

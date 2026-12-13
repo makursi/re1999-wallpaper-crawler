@@ -148,14 +148,9 @@ describe('buildRunReport', () => {
   }
   const discovery: DiscoveryStats = {
     converged: false,
-    stableRounds: 2,
-    totalIdleSec: 31,
     networkCount: 900,
-    domCount: 950,
     combinedCount: 970,
-    thumbnailsClicked: 120,
     discoveryDurationMs: 600000,
-    coverage: 0.09,
   }
   const outcomes: DownloadOutcome[] = [
     {
@@ -187,18 +182,11 @@ describe('buildRunReport', () => {
       extraOnDisk: { count: 0, files: [] },
     },
   }
-  const siteAssets = [
-    'https://hm.baidu.com/hm.gif?rnd=1',
-    'https://re.bluepoch.com/home/detail.html',
-  ]
-
   it('computes duration and passes through discovery, download and gallery metrics', () => {
     const report = buildRunReport(meta, '2026-08-06T10:05:30.500Z', {
       discovery,
       metrics,
       gallery,
-      leakedUrls: [],
-      siteAssets: [],
       siteAssetFalsePositive: [],
     })
     expect(report.type).toBe('run_report')
@@ -207,33 +195,17 @@ describe('buildRunReport', () => {
     expect(report.discovery).toEqual(discovery)
     expect(report.download).toEqual(metrics)
     expect(report.gallery).toEqual(gallery)
-    expect(report.siteAssets).toEqual({ count: 0, urls: [] })
     expect(report.failures).toEqual(metrics.failures)
   })
 
-  it('records the filtered site assets so the capture is auditable', () => {
+  it('derives defects from discovery, metrics and the gallery check', () => {
     const report = buildRunReport(meta, '2026-08-06T10:05:30.500Z', {
       discovery,
       metrics,
       gallery,
-      leakedUrls: [],
-      siteAssets,
-      siteAssetFalsePositive: [],
-    })
-    expect(report.siteAssets).toEqual({ count: 2, urls: siteAssets })
-  })
-
-  it('derives defects from discovery, metrics, leaked URLs and the gallery check', () => {
-    const report = buildRunReport(meta, '2026-08-06T10:05:30.500Z', {
-      discovery,
-      metrics,
-      gallery,
-      leakedUrls: ['https://re.bluepoch.com/home/detail.html'],
-      siteAssets,
       siteAssetFalsePositive: ['https://cdn/PICTURE/20260907/1012.jpg'],
     })
     expect(report.defects).toEqual({
-      discoveryLeak: { count: 1, urls: ['https://re.bluepoch.com/home/detail.html'] },
       nonConverged: true,
       emptyResult: false,
       persistentFailures: 1,
@@ -249,7 +221,7 @@ describe('buildRunReport', () => {
 
   it('reports an unreachable gallery list as unknown instead of a number', () => {
     const report = buildRunReport(meta, '2026-08-06T10:05:30.500Z', {
-      discovery: { ...discovery, coverage: null },
+      discovery,
       metrics,
       gallery: {
         officialTotal: null,
@@ -258,8 +230,6 @@ describe('buildRunReport', () => {
         firstRun: false,
         mirror: null,
       },
-      leakedUrls: ['https://re.bluepoch.com/home/detail.html'],
-      siteAssets,
       siteAssetFalsePositive: null,
     })
     expect(report.gallery.officialTotal).toBeNull()
@@ -274,8 +244,6 @@ describe('buildRunReport', () => {
       discovery,
       metrics: classifyOutcomes([]),
       gallery,
-      leakedUrls: [],
-      siteAssets: [],
       siteAssetFalsePositive: [],
     })
     expect(report.defects.emptyResult).toBe(true)

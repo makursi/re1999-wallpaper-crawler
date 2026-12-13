@@ -21,9 +21,9 @@
   Gallery tracking.
 - **Wallpaper URL set** (shared) — the vocabulary for what counts as a
   Wallpaper lives in `src/core/wallpaper-url.ts`; the file names Discovery gives
-  each asset, the mirror check and the report's Site asset section all read it,
-  while Discovery's asset set comes from the Gallery list (ADR 0018). Vocabulary
-  in CONTEXT.md → Shared.
+  each asset, the mirror check and the report's Site asset false-positive check
+  all read it, while Discovery's asset set comes from the Gallery list
+  (ADR 0018). Vocabulary in CONTEXT.md → Shared.
 
 ## Relationships
 
@@ -43,7 +43,8 @@
   disk in both directions (missing / extra), which is what makes a Mirror gap
   visible.
 - **Gallery list → Discovery**: one Run's URL set is the list, so
-  `discovery.coverage` is `1` or `null` — kept as the gate's archive (ADR 0018).
+  `discovery.coverage` was always `1` when the list was read and `null` when it
+  was not; #161 retired the key, because it could not vary (ADR 0018).
 - **Run → Run log → `check-run`**: a Run writes one JSONL log
   (`<data>/logs/run-<runId>.jsonl`), and `check-run` reads the newest to print the
   verdict from the report it carries, so a Run is known by its log rather than by

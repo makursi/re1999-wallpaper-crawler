@@ -5,7 +5,7 @@ import type { Mock } from 'vitest'
 
 import type { GalleryState } from '../../../../src/core/gallery/gallery-state.js'
 import type { RunReport } from '../../../../src/core/report/report.js'
-import type { RunDefects, FileProbe } from '../../../../src/core/report/run-log.js'
+import type { ParsedRunReport, RunDefects, FileProbe } from '../../../../src/core/report/run-log.js'
 import {
   assessRun,
   logRunIdOf,
@@ -20,7 +20,6 @@ const NEW_FILES = ['1024_abc.jpg', '1023_def.png']
 
 function defects(over: Partial<RunDefects> = {}): RunDefects {
   return {
-    discoveryLeak: { count: 0, urls: [] },
     nonConverged: false,
     emptyResult: false,
     persistentFailures: 0,
@@ -32,11 +31,16 @@ function defects(over: Partial<RunDefects> = {}): RunDefects {
   }
 }
 
+/** The defect block a log written before #161 carries: the same classes plus the leak. */
+function oldDefects(over: Partial<RunDefects> = {}): RunDefects {
+  return { discoveryLeak: { count: 0, urls: [] }, ...defects(), ...over }
+}
+
 function metaLine(runId: string): string {
   return JSON.stringify({ type: 'run_meta', runId, msg: 'run started' })
 }
 
-function reportLine(record: RunReport): string {
+function reportLine(record: ParsedRunReport): string {
   return JSON.stringify(record)
 }
 
@@ -53,14 +57,9 @@ function report(over: Partial<RunReport> = {}): RunReport {
     durationMs: 217189,
     discovery: {
       converged: true,
-      stableRounds: 6,
-      totalIdleSec: 60,
       networkCount: 78,
-      domCount: 75,
       combinedCount: 79,
-      thumbnailsClicked: 15,
       discoveryDurationMs: 173592,
-      coverage: 0.0446,
     },
     download: {
       total: 1,
@@ -90,9 +89,30 @@ function report(over: Partial<RunReport> = {}): RunReport {
         extraOnDisk: { count: 0, files: [] },
       },
     },
-    siteAssets: { count: 1, urls: ['https://re.bluepoch.com/home/detail.html'] },
     defects: defects(),
     failures: [],
+    ...over,
+  }
+}
+
+/**
+ * A report as a log written before #161 carries it: the same Run, plus the keys
+ * the writer has since retired. The leak is empty because #76 had already
+ * stopped producing one; the counters and `coverage` are the browser era's.
+ */
+function oldReport(over: Partial<ParsedRunReport> = {}): ParsedRunReport {
+  return {
+    ...report(),
+    discovery: {
+      ...report().discovery,
+      stableRounds: 6,
+      totalIdleSec: 60,
+      domCount: 75,
+      thumbnailsClicked: 15,
+      coverage: 0.0446,
+    },
+    siteAssets: { count: 1, urls: ['https://re.bluepoch.com/home/detail.html'] },
+    defects: oldDefects(),
     ...over,
   }
 }
@@ -152,6 +172,27 @@ describe('parseRunReport', () => {
     expect(parsed?.gallery.newFiles).toEqual(NEW_FILES)
   })
 
+  it('keeps the retired keys a log written before #161 carries', () => {
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(oldReport())].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.siteAssets).toEqual({
+      count: 1,
+      urls: ['https://re.bluepoch.com/home/detail.html'],
+    })
+    expect(parsed?.defects.discoveryLeak).toEqual({ count: 0, urls: [] })
+    expect(parsed?.discovery.coverage).toBe(0.0446)
+  })
+
+  it('reads a report written after #161 without the retired keys', () => {
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(report())].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('siteAssets')
+    expect(parsed?.defects).not.toHaveProperty('discoveryLeak')
+    expect(parsed?.discovery).not.toHaveProperty('coverage')
+  })
+
   it('refuses a log that stops before its Run report', () => {
     const log = [
       metaLine(RUN_ID),
@@ -209,10 +250,10 @@ describe('runReportRecordPresent', () => {
   })
 
   it('is true for a Run report written to an older contract', () => {
-    // The shape `logs/` holds from before 2026-09-15: no `discovery.coverage`,
-    // the pre-ADR-0006 gallery block, and only five defect classes. The schema
-    // refuses it, so the record's mere presence is what stops the CLI reporting
-    // a report that is there as a missing one.
+    // The shape `logs/` holds from before 2026-09-15: the pre-ADR-0006 gallery
+    // block and only five defect classes. The schema refuses it — there is no
+    // Mirror gap and no Site asset check to read — so the record's mere presence
+    // is what stops the CLI reporting a report that is there as a missing one.
     const older = {
       ...report(),
       discovery: { ...report().discovery, coverage: undefined },
@@ -311,13 +352,19 @@ describe('assessRun', () => {
     expect(unreadable.verdict).toBe('defect')
   })
 
-  it('explains a discovery leak wholly accounted for by the Site asset list', () => {
+  it('explains an older log\u2019s discovery leak wholly accounted for by the Site asset list', () => {
     const leak = 'https://re.bluepoch.com/home/detail.html'
     const verdict = assessRun(
-      report({
-        siteAssets: { count: 2, urls: [leak, 'https://hm.baidu.com/hm.gif?rnd=1'] },
-        defects: defects({ discoveryLeak: { count: 1, urls: [leak] } }),
-      }),
+      // Through the reader, not around it: the retired keys must survive the
+      // parse for the explained class to work on a log that is already on disk.
+      parseRunReport(
+        reportLine(
+          oldReport({
+            siteAssets: { count: 2, urls: [leak, 'https://hm.baidu.com/hm.gif?rnd=1'] },
+            defects: oldDefects({ discoveryLeak: { count: 1, urls: [leak] } }),
+          }),
+        ),
+      ),
       stateOf(),
       present,
     )
@@ -329,8 +376,8 @@ describe('assessRun', () => {
 
   it('treats a leak URL absent from the Site asset list as a defect', () => {
     const verdict = assessRun(
-      report({
-        defects: defects({
+      oldReport({
+        defects: oldDefects({
           discoveryLeak: { count: 1, urls: ['https://cdn/PICTURE/20260907/1012.jpg'] },
         }),
       }),
@@ -345,9 +392,9 @@ describe('assessRun', () => {
   it('treats a leak whose URLs are only partly in the Site asset list as a defect', () => {
     const accounted = 'https://re.bluepoch.com/home/detail.html'
     const verdict = assessRun(
-      report({
+      oldReport({
         siteAssets: { count: 1, urls: [accounted] },
-        defects: defects({
+        defects: oldDefects({
           discoveryLeak: { count: 2, urls: [accounted, 'https://cdn/PICTURE/20260907/1012.jpg'] },
         }),
       }),
@@ -410,13 +457,13 @@ describe('assessRun', () => {
   })
 
   it('reports the Run report\u2019s defect block verbatim', () => {
-    const reported = defects({
+    const reported = oldDefects({
       discoveryLeak: { count: 1, urls: ['https://re.bluepoch.com/home/detail.html'] },
       persistentFailures: 2,
       mirrorGap: { missing: 1, extra: 3 },
     })
     const verdict = assessRun(
-      report({ defects: reported, siteAssets: { count: 0, urls: [] } }),
+      oldReport({ defects: reported, siteAssets: { count: 0, urls: [] } }),
       stateOf(),
       present,
     )
@@ -434,9 +481,9 @@ describe('assessRun', () => {
   it('names the routine classes it detected without fewer defects reading as clean', () => {
     const leak = 'https://re.bluepoch.com/home/detail.html'
     const verdict = assessRun(
-      report({
+      oldReport({
         siteAssets: { count: 1, urls: [leak] },
-        defects: defects({
+        defects: oldDefects({
           discoveryLeak: { count: 1, urls: [leak] },
           mirrorGap: { missing: 0, extra: 3 },
           emptyResult: true,

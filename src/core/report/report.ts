@@ -50,27 +50,12 @@ export interface DiscoveryStats {
    * there is no settling loop whose rounds could leave it unconverged.
    */
   converged: boolean
-  /** Always `0`: the list has no settling rounds (kept for the report's shape). */
-  stableRounds: number
-  /** Always `0`: no page was scrolled, so nothing idled (kept for the shape). */
-  totalIdleSec: number
   /** The URLs the one list response carried (deduplicated). */
   networkCount: number
-  /** Always `0`: no DOM exists any more (kept for the shape). */
-  domCount: number
   /** The Wallpaper set the Run downloads — the list's own entries. */
   combinedCount: number
-  /** Always `0`: no thumbnail was clicked (kept for the shape). */
-  thumbnailsClicked: number
   /** How long the list request took. */
   discoveryDurationMs: number
-  /**
-   * Share of the official list the Run's URL set contains. It is `1` whenever
-   * the list was read — the URL set *is* the list, so the old screening number
-   * (18–45% of the gallery, the gate for #76) has nothing left to measure — and
-   * `null` when the list was unavailable. See docs/adr/0018.
-   */
-  coverage: number | null
 }
 
 export interface RunMeta {
@@ -88,15 +73,7 @@ export interface RunReport {
   discovery: DiscoveryStats
   download: DownloadMetrics
   gallery: GalleryStats
-  /**
-   * Site assets dropped before Download. A Run has no browser capture to filter
-   * any more (#76), so this is always `{ count: 0, urls: [] }`; the section is
-   * kept because `check-run` and the run-log readers consume it, and the ADR
-   * records that it no longer varies (docs/adr/0018).
-   */
-  siteAssets: { count: number; urls: string[] }
   defects: {
-    discoveryLeak: { count: number; urls: string[] }
     nonConverged: boolean
     emptyResult: boolean
     persistentFailures: number
@@ -201,12 +178,11 @@ function bump(hist: Record<string, number>, status: string): void {
  * through the split, into the report — so they are passed as one value.
  *
  * Since #76 the audit describes an empty capture: a Run asks the Gallery list
- * and downloads it, so nothing was captured, nothing leaked and nothing was
- * dropped. The fields stay because the report's shape is a contract (ADR 0018).
+ * and downloads it, so nothing was captured and nothing was dropped. The leak
+ * and the dropped list left the report in #161 (they could not carry a value);
+ * the false-positive check stays because it still can: `null` is "not checked".
  */
 export interface CaptureAudit {
-  leakedUrls: string[]
-  siteAssets: string[]
   /** Site assets the official list calls Wallpapers; `null` when not checked. */
   siteAssetFalsePositive: string[] | null
 }
@@ -220,7 +196,7 @@ export interface RunInputs extends CaptureAudit {
 export function buildRunReport(
   meta: RunMeta,
   finishedAt: string,
-  { discovery, metrics, gallery, leakedUrls, siteAssets, siteAssetFalsePositive }: RunInputs,
+  { discovery, metrics, gallery, siteAssetFalsePositive }: RunInputs,
 ): RunReport {
   return {
     type: 'run_report',
@@ -231,9 +207,7 @@ export function buildRunReport(
     discovery,
     download: metrics,
     gallery,
-    siteAssets: { count: siteAssets.length, urls: siteAssets },
     defects: {
-      discoveryLeak: { count: leakedUrls.length, urls: leakedUrls },
       nonConverged: !discovery.converged,
       emptyResult: metrics.total === 0,
       persistentFailures: metrics.persistentFailures,

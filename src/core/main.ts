@@ -64,8 +64,8 @@ function errorMessage(err: unknown): string {
 /**
  * Ask the site's own gallery list. It is not a check on a capture any more — it
  * is the Run's Discovery (#76): without it there is nothing to download, and the
- * report says so (`gallerySourceUnavailable`, `coverage: null`) instead of
- * guessing at a URL set.
+ * report says so (`gallerySourceUnavailable`, with the Mirror gap and the Site
+ * asset check left "not checked") instead of guessing at a URL set.
  */
 async function loadGalleryList(
   logger: ReturnType<typeof createLogger>,
@@ -125,12 +125,6 @@ function printSummary(logger: ReturnType<typeof createLogger>, report: RunReport
       logger.info(`  Not in the gallery  : ${g.mirror.extraOnDisk.count}`)
     }
   }
-  const coverage = report.discovery.coverage
-  logger.info(
-    `  Discovery coverage  : ${
-      coverage === null ? 'unknown' : `${(coverage * 100).toFixed(1)}% of the gallery list`
-    }`,
-  )
   logger.info('========================================')
 }
 
