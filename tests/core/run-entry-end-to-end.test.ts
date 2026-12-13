@@ -1,0 +1,281 @@
+// ── The Run's entry, driven end to end against a stub origin (#143) ──
+//
+// The entry is the whole program — ask the Gallery list, download its
+// Wallpapers, write the Run log and end it with the report — and nothing else in
+// the suite starts it. This test starts `core/main.ts` as a real child process,
+// through the `tsx` already in `node_modules`, with both injected roots pointed
+// at a temporary directory and `BASE_ORIGIN` pointed at a stub HTTP server this
+// test owns. No `.env` exists, no socket outside the loopback stub is reachable,
+// and the pipeline's own modules are not mocked: the only thing faked is the site.
+//
+// What it pins is the seam the deletion work must not lose: the process's exit
+// code, a Run log that carries the `run_report` and closes its Run events with
+// it, and every Wallpaper the list named on disk in the Mirror.
+
+import { Buffer } from 'node:buffer'
+import type { ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as http from 'node:http'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import process from 'node:process'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { parseRunReport } from '../../core/report/run-log.js'
+import { newestRunLogPath } from '../../core/run-log-file.js'
+import { wallpaperNameOf } from '../../core/wallpaper-url.js'
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
+const RUN_ENTRY = path.join(REPO_ROOT, 'core', 'main.ts')
+/** The site's list path, relative to `BASE_ORIGIN` (docs/adr/0006). */
+const GALLERY_LIST_PATH = '/activity/official/websites/picture/query'
+
+/**
+ * The configuration keys a child must not inherit from the machine running the
+ * suite: every one of them would outrank the values this test injects.
+ */
+const CONFIG_KEYS = [
+  'BASE_ORIGIN',
+  'IMAGES_DIR',
+  'LOG_DIR',
+  'BATCH_SIZE',
+  'USER_AGENT',
+  'LOG_LEVEL',
+]
+
+/** Two Wallpapers, with the bytes the Mirror must hold after the Run. */
+const WALLPAPERS = [
+  { id: 1001, path: '/20261213/1001_crimson.jpg', bytes: 'wallpaper-one' },
+  { id: 1002, path: '/20261213/1002_seraph.png', bytes: 'wallpaper-two' },
+] as const
+
+/** A hung Run is killed below the test's own limit, so its output is reported. */
+const RUN_TIMEOUT_MS = 60_000
+
+/** The roots and stub servers every case cleans up, even when it threw midway. */
+const roots: string[] = []
+const servers: http.Server[] = []
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    await new Promise<void>(resolve => {
+      server.close(() => resolve())
+      // A killed child can leave a keep-alive socket; the close callback must
+      // not wait on it.
+      server.closeAllConnections()
+    })
+  }
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+})
+
+/** Everything the stub was asked for, as `METHOD path`, in arrival order. */
+interface Stub {
+  origin: string
+  requests: string[]
+}
+
+/**
+ * The site, faked. It answers the Gallery list with the exact payload shape
+ * `core/gallery/gallery-source.ts` validates (a wrong shape is refused, not
+ * tolerated), and answers each Wallpaper URL with the bytes the Mirror must
+ * later hold. It binds an ephemeral port on loopback only.
+ */
+function startStub(): Promise<Stub> {
+  const requests: string[] = []
+  const server = http.createServer((request, response) => {
+    requests.push(`${request.method ?? ''} ${request.url ?? ''}`)
+
+    if (request.method === 'POST' && request.url === GALLERY_LIST_PATH) {
+      // One request carries the whole gallery, in the site's own shape.
+      request.resume()
+      const origin = `http://${request.headers.host ?? '127.0.0.1'}`
+      const pageData = WALLPAPERS.map(wallpaper => ({
+        id: wallpaper.id,
+        // The real payload carries it; the schema deliberately ignores it.
+        title: null,
+        pictureUrl: `${origin}${wallpaper.path}`,
+      }))
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ code: 200, data: { total: pageData.length, pageData } }))
+      return
+    }
+
+    const wallpaper = WALLPAPERS.find(entry => entry.path === request.url)
+    if (request.method === 'GET' && wallpaper !== undefined) {
+      const body = Buffer.from(wallpaper.bytes)
+      response.writeHead(200, {
+        'content-type': wallpaper.path.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        'content-length': body.byteLength,
+      })
+      response.end(body)
+      return
+    }
+
+    response.writeHead(404, { 'content-type': 'text/plain' })
+    response.end('not found')
+  })
+
+  servers.push(server)
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      if (address === null || typeof address === 'string') {
+        reject(new Error('the stub server has no TCP address'))
+        return
+      }
+      resolve({ origin: `http://127.0.0.1:${address.port}`, requests })
+    })
+  })
+}
+
+/** The child's environment: this machine's, minus everything that would win. */
+function childEnvironment(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('RE1999_')) delete env[key]
+  }
+  for (const key of CONFIG_KEYS) delete env[key]
+  return { ...env, ...overrides }
+}
+
+interface RunOutcome {
+  /** The entry's exit code; `null` when a signal ended it before it exited. */
+  code: number | null
+  /** Everything the child printed, for a failure's explanation. */
+  output: string
+}
+
+/**
+ * Start the real entry and wait for it to close. The child writes its stdout
+ * and stderr into `outputFile` rather than a pipe: the test keeps the output for
+ * a failure message without making the spawn depend on piped stdio.
+ */
+function runEntry(env: NodeJS.ProcessEnv, outputFile: string): Promise<RunOutcome> {
+  const fd = fs.openSync(outputFile, 'w')
+  let child: ChildProcess
+  try {
+    child = spawn(process.execPath, ['--import', 'tsx', RUN_ENTRY], {
+      cwd: REPO_ROOT,
+      env,
+      stdio: ['ignore', fd, fd],
+      windowsHide: true,
+    })
+  } finally {
+    fs.closeSync(fd)
+  }
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(
+        new Error(
+          `the Run entry did not exit within ${RUN_TIMEOUT_MS} ms\n${fs.readFileSync(outputFile, 'utf8')}`,
+        ),
+      )
+    }, RUN_TIMEOUT_MS)
+    child.once('error', error => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.once('close', code => {
+      clearTimeout(timer)
+      resolve({ code, output: fs.readFileSync(outputFile, 'utf8') })
+    })
+  })
+}
+
+/** Whether a parsed value is a JSON object rather than a primitive or an array. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The JSONL Run log, one JSON object per line. */
+function readJsonLines(file: string): Record<string, unknown>[] {
+  return fs
+    .readFileSync(file, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map(line => {
+      const parsed: unknown = JSON.parse(line)
+      if (!isRecord(parsed)) throw new Error(`a Run log line is not a JSON object: ${line}`)
+      return parsed
+    })
+}
+
+describe('the Run entry as a real process', () => {
+  it('downloads the listed Wallpapers and records run_report as its last Run event', async () => {
+    const install = fs.mkdtempSync(path.join(os.tmpdir(), 'run-entry-'))
+    roots.push(install)
+    // The two injected roots: an empty application root (so there is no `.env`
+    // to read) and a data root the Run owns entirely.
+    const appRoot = path.join(install, 'app')
+    const dataRoot = path.join(install, 'data')
+    fs.mkdirSync(appRoot)
+
+    const stub = await startStub()
+    const outcome = await runEntry(
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // The configuration is read at import, so the child's environment is the
+        // only place the origin can come from: this worktree has no `.env`.
+        BASE_ORIGIN: stub.origin,
+        // Info is the level the report is logged at; the schema default (debug)
+        // would also do, but a developer's own level must not decide the test.
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The process's own verdict; a non-zero exit carries the child's own
+    //    output into the failure, so the test never just says "expected 1".
+    if (outcome.code !== 0) {
+      throw new Error(`the Run entry exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    // 2. The Run log carries the report, readable by the production reader, and
+    //    it says the Run read the list and saved every entry it named.
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const logText = fs.readFileSync(logFile, 'utf8')
+    const report = parseRunReport(logText)
+    if (report === null) throw new Error(`the Run log carries no readable run_report\n${logText}`)
+    expect(report.download).toMatchObject({
+      total: WALLPAPERS.length,
+      ok: WALLPAPERS.length,
+      failed: 0,
+    })
+    expect(report.gallery).toMatchObject({ officialTotal: WALLPAPERS.length })
+    expect(report.defects).toMatchObject({
+      emptyResult: false,
+      gallerySourceUnavailable: false,
+      mirrorGap: { missing: 0, extra: 0 },
+    })
+
+    // The report is the Run's closing Run event: `core/main.ts` writes it from
+    // `finishRun`'s last step, and only the terminal summary — untracked console
+    // lines, not Run events — follows it into the same JSONL stream. The reader
+    // says the report is not assumed to be the last line, so ordering is pinned
+    // where it is meaningful: no Run event follows the report.
+    const runEvents = readJsonLines(logFile).filter(record => typeof record.type === 'string')
+    expect(runEvents.at(-1)).toMatchObject({ type: 'run_report' })
+
+    // 3. The Wallpapers the list named are in the Mirror, with the stub's bytes.
+    const imagesDir = path.join(dataRoot, 'images')
+    for (const wallpaper of WALLPAPERS) {
+      const name = wallpaperNameOf(wallpaper.path)
+      expect(fs.existsSync(path.join(imagesDir, name)), `${name} must be in the Mirror`).toBe(true)
+      expect(fs.readFileSync(path.join(imagesDir, name), 'utf8')).toBe(wallpaper.bytes)
+    }
+
+    // The stub really served the list and every Wallpaper: the files above are
+    // the ones this test's server answered, not anything the Run invented.
+    expect(stub.requests).toContain(`POST ${GALLERY_LIST_PATH}`)
+    for (const wallpaper of WALLPAPERS) {
+      expect(stub.requests).toContain(`GET ${wallpaper.path}`)
+    }
+  }, 120_000)
+})
