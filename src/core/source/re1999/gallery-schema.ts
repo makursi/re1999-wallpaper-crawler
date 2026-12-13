@@ -1,14 +1,17 @@
-// ── The Gallery list: the site's own inventory of Wallpapers ────────
+// ── The Gallery list payload: its shape, and the rule that it is complete ──
 //
-// The gallery page renders a handful of thumbnails at a time, so the browser
-// capture sees a subset of the gallery. The site's own list endpoint answers
-// the whole question in one request: every entry, with the id the gallery
-// numbers it by, plus the total. It is the authoritative Wallpaper URL set,
-// and it needs no session. See docs/adr/0006.
+// The site's own list endpoint answers the whole gallery in one request: every
+// entry, with the id the gallery numbers it by, plus the total. This module owns
+// what that answer must look like and what may be trusted from it; the request
+// itself belongs to gallery-client.ts. See docs/adr/0006.
+//
+// A page shorter than its own total is refused here rather than passed on: a
+// partial list would silently report Wallpapers as missing and new, which is the
+// one failure the source must not have.
 
 import { z } from 'zod'
 
-import { wallpaperNameOf } from '../wallpaper-url.js'
+import { wallpaperNameOf } from '../../wallpaper-url.js'
 
 export interface GalleryEntry {
   /** The gallery's own id for the entry; stable across re-encodes. */
@@ -41,61 +44,11 @@ const payloadSchema = z.object({
   }),
 })
 
-export interface GallerySourceOptions {
-  endpoint: string
-  fetchImpl?: typeof globalThis.fetch
-  timeoutMs?: number
-}
-
-/** One request asks for the whole gallery; the site has never served more. */
-const GALLERY_LIST_PAGE_SIZE = 2000
-
-const REQUEST_HEADERS = {
-  'content-type': 'application/json',
-  'x-requested-with': 'XMLHttpRequest',
-}
-
 /**
- * Ask the site for its gallery list. Every failure is a `GallerySourceError`:
- * the caller reports the source as unavailable rather than guessing at the
- * numbers (see docs/adr/0006).
+ * Parse a list response, refusing anything that cannot be trusted as complete.
+ * Every refusal is a `GallerySourceError`: the caller reports the source as
+ * unavailable rather than guessing at the numbers (see docs/adr/0006).
  */
-export async function fetchGalleryList({
-  endpoint,
-  fetchImpl = globalThis.fetch,
-  timeoutMs = 30_000,
-}: GallerySourceOptions): Promise<GalleryList> {
-  let response: Response
-  try {
-    response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: REQUEST_HEADERS,
-      body: JSON.stringify({ current: 1, pageSize: GALLERY_LIST_PAGE_SIZE }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-  } catch (error) {
-    throw new GallerySourceError(`list endpoint unreachable: ${message(error)}`)
-  }
-
-  if (!response.ok) {
-    throw new GallerySourceError(`list endpoint answered HTTP ${response.status}`)
-  }
-
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch (error) {
-    throw new GallerySourceError(`list endpoint sent unreadable JSON: ${message(error)}`)
-  }
-
-  return parseGalleryList(payload)
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/** Parse a list response, refusing anything that cannot be trusted as complete. */
 export function parseGalleryList(payload: unknown): GalleryList {
   const parsed = payloadSchema.safeParse(payload)
   if (!parsed.success) {

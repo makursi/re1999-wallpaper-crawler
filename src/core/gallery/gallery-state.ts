@@ -1,10 +1,10 @@
 // ── Gallery state: cross-Run memory of the official list ────────────
 //
 // The site's list endpoint is the source of truth for what the gallery holds
-// (see gallery-source.ts). This module keeps the one thing the endpoint cannot
-// answer on its own — which entries the previous Run already saw — and derives
-// the per-Run numbers from it: what is new, and how the local mirror compares
-// to the official list.
+// (see source/re1999/gallery-schema.ts). This module keeps the one thing the
+// endpoint cannot answer on its own — which entries the previous Run already
+// saw — and derives the per-Run numbers from it: what is new, and how the local
+// mirror compares to the official list.
 //
 // State lives next to the mirror it describes (`images/.gallery-state.json`):
 // the ids are meaningless without those files, so the two are deleted together.
@@ -13,9 +13,9 @@ import * as fs from 'node:fs'
 
 import { z } from 'zod'
 
+import type { GalleryList } from '../source/re1999/gallery-schema.js'
+import { officialNamesOf } from '../source/re1999/gallery-schema.js'
 import { wallpaperNameOf } from '../wallpaper-url.js'
-import type { GalleryList } from './gallery-source.js'
-import { officialNamesOf } from './gallery-source.js'
 
 export const GALLERY_STATE_VERSION = 1
 

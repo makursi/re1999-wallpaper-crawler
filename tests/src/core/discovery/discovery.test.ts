@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { discoverFromList } from '../../../../src/core/discovery/discovery.js'
-import type { GalleryList } from '../../../../src/core/gallery/gallery-source.js'
+import type { GalleryList } from '../../../../src/core/source/re1999/gallery-schema.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
 
