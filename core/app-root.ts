@@ -56,8 +56,8 @@ export function resolveAppRoot(env: NodeJS.ProcessEnv = process.env, fallback?: 
  * The override exists for a caller whose data is elsewhere — a test's.
  *
  * The user's own configuration (`data/user.env`) has lived here since #78; #80
- * puts the Mirror, the Run logs and the thumbnail cache in the same place, under
- * the arrangement `core/data-layout.ts` owns.
+ * puts the Mirror and the Run logs in the same place, under the arrangement
+ * `core/data-layout.ts` owns.
  */
 export function dataRootOf(appRoot: string, env: NodeJS.ProcessEnv = process.env): string {
   const configured = env[DATA_ROOT_ENV]?.trim()

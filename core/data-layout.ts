@@ -3,8 +3,7 @@
 // The user's things live in one directory that is not the program's files: the
 // root's own `data/` in a released program, or — in a source checkout — the
 // repository's `data/` (#80, #117). Replacing the program therefore cannot touch
-// the Mirror, the Run logs or the thumbnail cache, and deleting the folder is the
-// only uninstall.
+// the Mirror or the Run logs, and deleting the folder is the only uninstall.
 //
 // The Data root is an injection, never a deduction from a module's position:
 // `core/app-root.ts` resolves it once and every layer receives it (#78). What
@@ -12,7 +11,6 @@
 //
 //   <data>/images/            the Mirror
 //   <data>/logs/              the Run log directory
-//   <data>/cache/thumbnails/  the disposable thumbnail cache, outside the Mirror
 //   <data>/layout.json        the data-layout version marker
 //
 // The marker is what makes a silent failure impossible. A newer layout version
@@ -25,6 +23,10 @@
 // target that already exists refuses rather than merges. Nothing here ever
 // deletes a directory or a file: the one write a fresh start makes is the
 // marker, and the one move is a rename.
+//
+// The deleted Console's thumbnail cache is not migrated: it was disposable by
+// its own decision, so a checkout that still has `<appRoot>/web/.console-cache/`
+// keeps it exactly where it is, and disposing of it is the owner's manual job.
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -37,14 +39,7 @@ export const DATA_LAYOUT_FILE_NAME = 'layout.json'
 
 export const IMAGES_DIR_NAME = 'images'
 export const LOG_DIR_NAME = 'logs'
-/** The disposable area's name, directly under the data root. */
-export const CACHE_DIR_NAME = 'cache'
-/** The thumbnail cache's directory name, under the lane's `cache/`. */
-export const THUMBNAIL_CACHE_DIR_NAME = 'thumbnails'
 export const GALLERY_STATE_FILE_NAME = '.gallery-state.json'
-
-/** Where the pre-#80 checkout kept each kind of data, under its program root. */
-const LEGACY_CACHE_PATH = ['web', '.console-cache'] as const
 
 export interface DataLayoutInput {
   /** The application root, injected by the entry point (#78). */
@@ -67,8 +62,6 @@ export interface DataLayout {
   imagesDir: string
   /** The Run log directory. */
   logDir: string
-  /** `<data>/cache/thumbnails`; outside the Mirror (ADR 0010). */
-  cacheDir: string
   /** `images/.gallery-state.json`; beside the Mirror it describes (ADR 0006). */
   galleryStateFile: string
 }
@@ -90,7 +83,6 @@ export function dataLayoutOf(input: DataLayoutInput): DataLayout {
     markerFile: path.join(dataRoot, DATA_LAYOUT_FILE_NAME),
     imagesDir,
     logDir: path.resolve(dataRoot, input.configuredLogDir ?? LOG_DIR_NAME),
-    cacheDir: path.join(dataRoot, CACHE_DIR_NAME, THUMBNAIL_CACHE_DIR_NAME),
     galleryStateFile: path.join(imagesDir, GALLERY_STATE_FILE_NAME),
   }
 }
@@ -212,7 +204,7 @@ export function layoutRefusalOf(file: string): DataLayoutRefusal | null {
 
 // ── the legacy checkout's layout ────────────────────────────────────
 
-export type LegacyKind = 'images' | 'logs' | 'cache'
+export type LegacyKind = 'images' | 'logs'
 
 /** One directory the pre-#80 checkout kept in the program directory. */
 export interface LegacyMove {
@@ -222,8 +214,8 @@ export interface LegacyMove {
 }
 
 /**
- * The three legacy directories and where they now belong. A configured mirror
- * or log path is the legacy source too, so a checkout that used `IMAGES_DIR=mirror`
+ * The two legacy directories and where they now belong. A configured mirror or
+ * log path is the legacy source too, so a checkout that used `IMAGES_DIR=mirror`
  * is recognised rather than stranded. A source equal to its target is not a
  * legacy location at all and is left out.
  */
@@ -242,13 +234,6 @@ function legacyMovesOf(
       kind: 'logs',
       source: path.resolve(layout.appRoot, configuredLogDir ?? LOG_DIR_NAME),
       target: layout.logDir,
-    },
-    {
-      kind: 'cache',
-      source: path.join(layout.appRoot, ...LEGACY_CACHE_PATH),
-      // The legacy cache is the whole `.console-cache/` directory, whose
-      // `thumbnails/` child is the new `<data>/cache/thumbnails/`.
-      target: path.dirname(layout.cacheDir),
     },
   ]
   return candidates.filter(move => path.resolve(move.source) !== path.resolve(move.target))
