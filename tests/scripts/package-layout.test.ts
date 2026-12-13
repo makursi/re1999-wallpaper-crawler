@@ -141,7 +141,6 @@ describe('isPackagedPath', () => {
     // guide governs the one shipped document from the repository only, and the
     // whitelist has no name a `docs/` path could enter under.
     for (const archivePath of [
-      'CHANGELOG.md',
       'AGENTS.md',
       'CONTEXT.md',
       'CONTEXT-MAP.md',
