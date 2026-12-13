@@ -21,7 +21,7 @@ src/                             — the program's source root
     ├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
     ├── run-log-file.ts          — the newest Run log's name and the file probe, the verdict's filesystem input (unit-tested)
     ├── discovery/
-    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's URL set and the report's counters/capture audit (the list request itself stays in gallery-source.ts; unit-tested)
+    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's URL set, the report's Discovery counters and the Site asset check (the list request itself stays in gallery-source.ts; unit-tested)
     ├── download/
     │   └── download.ts          — parallel batch downloads via undici (injected client and site inputs), no session, 403 retry (unit-tested)
     ├── gallery/
@@ -29,7 +29,7 @@ src/                             — the program's source root
     │   └── gallery-state.ts     — cross-run id set + mirror check, writes <data>/images/.gallery-state.json (unit-tested)
     └── report/
         ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
-        └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict (unit-tested)
+        └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
 │   └── core/                — the crawler's tests
@@ -49,6 +49,7 @@ tests/                       — mirrors the sources it tests
 │       │   ├── gallery-source.test.ts
 │       │   └── gallery-state.test.ts
 │       └── report/
+│           ├── fixtures/          — the two Run logs the tolerance is pinned on: written before and after the report's retirement (#161)
 │           ├── list-run-report.test.ts
 │           ├── report.test.ts
 │           └── run-log.test.ts
