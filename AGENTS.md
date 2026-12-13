@@ -22,7 +22,7 @@ and leave the worktree alone.
 
 A source Run needs one line in `.env` — `BASE_ORIGIN=https://re.bluepoch.com` —
 and a missing or unusable configuration fails before the Run starts:
-`core/config.ts` parses the two layers at import. `data/user.env` may override
+`src/core/config.ts` parses the two layers at import. `data/user.env` may override
 the line locally.
 
 Before editing `README.md`, read `docs/readme-styleguide.md`: it is the standard
@@ -32,8 +32,8 @@ the change is held to.
 
 | Task | Command |
 |------|---------|
-| Scrape wallpapers | `pnpm core:run` (`tsx core/main.ts`) |
-| Check the newest Run | `pnpm check-run` (`tsx core/check-run.ts`) |
+| Scrape wallpapers | `pnpm core:run` (`tsx src/core/main.ts`) |
+| Check the newest Run | `pnpm check-run` (`tsx src/core/check-run.ts`) |
 | Tests | `pnpm test` (`vitest run`) |
 | Typecheck | `pnpm typecheck` (`tsc --noEmit`) |
 | Lint | `pnpm lint` (`oxlint --type-aware .`) |
@@ -112,7 +112,7 @@ writing its decision tree to one note. See `docs/agents/design-notes.md`.
 trigger, decision (including rejected approaches), verification numbers, and
 lessons. Scan it before modifying discovery/download internals or re-proposing
 any approach listed there as rejected; it keeps prior dead ends from being
-re-walked. It does not repeat current facts — those live above, in `core/` and
+re-walked. It does not repeat current facts — those live above, in `src/core/` and
 in `CONTEXT.md`; `docs/adr/` and the older entries are **dated** decisions,
 quoting the paths of their day, and are deliberately not re-pointed when the
 tree moves.
@@ -159,7 +159,7 @@ CDN answers anonymously, so the retry is the CDN's header policy, not auth.
 always empty, and `siteAssetFalsePositive` is `{count: 0, urls: []}` whenever the
 list was read — **not** `null`, because the run-log reader ties that `null` to
 the Mirror gap's and would refuse every new report. A new report key is declared
-in `core/report/report.ts` and read back in `core/report/run-log.ts`; a key only
+in `src/core/report/report.ts` and read back in `src/core/report/run-log.ts`; a key only
 the writer knows is a field the verdict cannot see.
 
 ### pnpm 12 refuses just-published versions
@@ -197,9 +197,9 @@ here: this file keeps what a first command needs.
   source of truth and not a second statement here; `.editorconfig` states the
   editor defaults for the files oxfmt does not reach.
 - TypeScript strict mode, ESM module system, run via `tsx` at run time
-  (ADR 0003): `pnpm core:run` executes `core/main.ts`, and nothing bundles or
+  (ADR 0003): `pnpm core:run` executes `src/core/main.ts`, and nothing bundles or
   transpiles ahead of it.
-- A CLI entry is glue: `core/main.ts` and `core/check-run.ts` own the process's
+- A CLI entry is glue: `src/core/main.ts` and `src/core/check-run.ts` own the process's
   filesystem reads and its exit code, and the logic that can be wrong lives in a
   pure module with a test beside it. Keep the split — the verdict is
-  `core/report/run-log.ts`, not the CLI.
+  `src/core/report/run-log.ts`, not the CLI.

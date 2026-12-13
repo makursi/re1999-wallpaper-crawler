@@ -32,14 +32,14 @@ _Avoid_: URL list, allUrls, manifest
 
 **Discovery**:
 The sub-domain that produces the Wallpaper URL set. Since #76 it is one request
-to the Gallery list, not a browser crawl (`core/discovery/discovery.ts`).
+to the Gallery list, not a browser crawl (`src/core/discovery/discovery.ts`).
 _Avoid_: scraping, crawling
 
 **Site asset (站点资源)**:
 A resource the page or the CDN serves alongside the gallery that is not a
 Wallpaper: the page's own HTML document, analytics pixels, and the site's UI
 art (page background, cover art for the in-game music, icons). Marked by the
-rules in `core/wallpaper-url.ts`. Since #76 nothing captures those URLs, so the
+rules in `src/core/wallpaper-url.ts`. Since #76 nothing captures those URLs, so the
 rules no longer sit on the Run's path; they remain the vocabulary for "is this a
 Wallpaper" (ADR 0004, ADR 0018).
 _Avoid_: junk, noise, non-image (a Site asset can be an image)
@@ -209,8 +209,8 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ### Discovery pipeline
 
-1. Ask the Gallery list (`core/gallery/gallery-source.ts`, one implementation).
-2. Turn the list into the Run's Discovery (`core/discovery/discovery.ts`): the
+1. Ask the Gallery list (`src/core/gallery/gallery-source.ts`, one implementation).
+2. Turn the list into the Run's Discovery (`src/core/discovery/discovery.ts`): the
    deduplicated URL set, the report's `discovery` block, and an empty capture
    audit.
 3. A list failure is reported, never papered over: `coverage: null`,

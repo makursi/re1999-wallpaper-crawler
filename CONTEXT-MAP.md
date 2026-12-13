@@ -4,21 +4,21 @@
 
 - **Discovery** — asks the site's Gallery list and turns it into the Run's
   Wallpaper URL set.
-  Owns: `core/discovery/discovery.ts`; orchestrated by `core/main.ts` (step 1),
+  Owns: `src/core/discovery/discovery.ts`; orchestrated by `src/core/main.ts` (step 1),
   with the list request itself in Gallery tracking's
-  `core/gallery/gallery-source.ts`. Vocabulary in CONTEXT.md → Discovery.
+  `src/core/gallery/gallery-source.ts`. Vocabulary in CONTEXT.md → Discovery.
 - **Download** — consumes the Wallpaper URL set and writes files to disk.
-  Owns: `core/download/download.ts`; orchestrated by `core/main.ts` (step 2).
+  Owns: `src/core/download/download.ts`; orchestrated by `src/core/main.ts` (step 2).
   Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
   check against the data directory's `images/`, and the cross-run memory of
   which entries have been seen.
-  Owns: `core/gallery/gallery-source.ts` (the list endpoint),
-  `core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`); `core/main.ts`
+  Owns: `src/core/gallery/gallery-source.ts` (the list endpoint),
+  `src/core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`); `src/core/main.ts`
   fetches the list once as the Run's Discovery (step 1) and writes the state at
   the end of the Run (step 3). Vocabulary in CONTEXT.md → Gallery tracking.
 - **Wallpaper URL set** (shared) — the vocabulary for what counts as a
-  Wallpaper lives in `core/wallpaper-url.ts`; Download's input, the mirror check
+  Wallpaper lives in `src/core/wallpaper-url.ts`; Download's input, the mirror check
   and the report's Site asset section all read it, while Discovery's URL set
   comes from the Gallery list (ADR 0018). Vocabulary in CONTEXT.md → Shared.
 
@@ -32,7 +32,7 @@
   `isWallpaperFile`, so one vocabulary decides what is downloaded and what is
   counted.
 - **Gallery list → Site asset filter (vocabulary)**: the rules in
-  `core/wallpaper-url.ts` still decide what a Wallpaper is, but nothing on the
+  `src/core/wallpaper-url.ts` still decide what a Wallpaper is, but nothing on the
   Run's path drops a URL, so the false-positive check is vacuous
   (`{count: 0, urls: []}`) whenever the list was read and `null` when it was not.
 - **Gallery list ↔ Mirror**: the list is compared with the Wallpaper files on
@@ -49,23 +49,23 @@
 
 | Concern                                  | File |
 |------------------------------------------|------|
-| The two roots                            | `core/app-root.ts` |
-| Configuration (.env and `data/user.env`) | `core/config-read.ts` (the schema and the layered read), `core/config.ts` (the pipeline's eager constants) |
-| Data layout and its version marker       | `core/data-layout.ts` |
-| Logging                                  | `core/logger.ts` |
-| Wallpaper URL set / Site asset rules     | `core/wallpaper-url.ts` |
-| Gallery list (site endpoint)             | `core/gallery/gallery-source.ts` |
-| Gallery state + Mirror gap               | `core/gallery/gallery-state.ts` |
-| Analysis/report                          | `core/report/report.ts` |
-| Run log reader and verdict               | `core/report/run-log.ts` |
-| Newest Run log and the file probe        | `core/run-log-file.ts` |
-| Orchestration (the Run entry)            | `core/main.ts` |
-| The verdict entry                        | `core/check-run.ts` |
-| Discovery (the list → the Run's URL set) | `core/discovery/discovery.ts` |
-| Download                                 | `core/download/download.ts` |
+| The two roots                            | `src/core/app-root.ts` |
+| Configuration (.env and `data/user.env`) | `src/core/config-read.ts` (the schema and the layered read), `src/core/config.ts` (the pipeline's eager constants) |
+| Data layout and its version marker       | `src/core/data-layout.ts` |
+| Logging                                  | `src/core/logger.ts` |
+| Wallpaper URL set / Site asset rules     | `src/core/wallpaper-url.ts` |
+| Gallery list (site endpoint)             | `src/core/gallery/gallery-source.ts` |
+| Gallery state + Mirror gap               | `src/core/gallery/gallery-state.ts` |
+| Analysis/report                          | `src/core/report/report.ts` |
+| Run log reader and verdict               | `src/core/report/run-log.ts` |
+| Newest Run log and the file probe        | `src/core/run-log-file.ts` |
+| Orchestration (the Run entry)            | `src/core/main.ts` |
+| The verdict entry                        | `src/core/check-run.ts` |
+| Discovery (the list → the Run's URL set) | `src/core/discovery/discovery.ts` |
+| Download                                 | `src/core/download/download.ts` |
 | The pre-commit branch guard              | `scripts/check-branch.mjs` |
 
-The tests mirror the modules they test under `tests/core/`; the document tests
+The tests mirror the modules they test under `tests/src/core/`; the document tests
 under `tests/docs/` guard the committed documents. CI runs `pnpm fmt:check`,
 `pnpm lint`, `pnpm typecheck` and `pnpm test`; there is no build and no release
 (ADR 0025).

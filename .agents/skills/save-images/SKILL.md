@@ -39,7 +39,7 @@ answer a denial with a "retry another way", which the harness rules forbid
 outright (the 2026-10-18 session lost five calls to exactly that): another
 launcher cannot avoid the pipes, because it is the pipeline's *own* children
 that need them; `node node_modules/tsx/dist/cli.mjs` is the same tsx; and
-`node core/main.ts` under Node's native type stripping dies at module
+`node src/core/main.ts` under Node's native type stripping dies at module
 resolution, because the source imports siblings with `.js` specifiers Node does
 not rewrite to `.ts` — which is why ESM with tsx stands (ADR 0003). The
 measurements are in HISTORY.md.
@@ -48,7 +48,7 @@ _Done when `.env` is known to validate, and the sandbox-access request for the
 Run's first call is ready to send._
 
 **Run — one command, launched as a background job.** `pnpm core:run`
-(tsx runs `core/main.ts`). It is the one command that starts a Run, for a user as
+(tsx runs `src/core/main.ts`). It is the one command that starts a Run, for a user as
 much as for a session. One request to the gallery list (about a second) and the
 download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
 background job has no terminal to watch. The Run has no browser child to outlive
@@ -83,7 +83,7 @@ verbatim and separating the routine classes from the rest:
   the check rejects, and every not-checked reading.
 
 Gate on the exit code when you only need the verdict; read the output when you
-need the numbers. It is `tsx core/check-run.ts` underneath, so it needs the same
+need the numbers. It is `tsx src/core/check-run.ts` underneath, so it needs the same
 sandbox access as the Run. When the output is not enough, read the log by hand:
 each Run writes one JSONL file in `data/logs/` (`run-<runId>.jsonl`; Runs from before
 the rename wrote `save-wallpapers-<runId>.jsonl`, and both count as a Run log);

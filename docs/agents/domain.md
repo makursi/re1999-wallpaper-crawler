@@ -37,13 +37,14 @@ source tree, and don't create one to match a template.
 │   ├── adr/                ← system-wide decisions
 │   ├── agents/             ← these files: how agents read the repo
 │   └── notes/              ← one design note per topic, in four fixed parts
-├── core/                   ← the crawler
-│   ├── discovery/          ← the Gallery list, turned into the Run's URL set
-│   ├── download/           ← consumes the Wallpaper URL set, writes files
-│   ├── gallery/            ← the site's list, the mirror check, cross-Run memory
-│   └── report/             ← pure analysis: metrics, defects, the Run report
+├── src/                    ← the program's source root
+│   └── core/               ← the crawler
+│       ├── discovery/      ← the Gallery list, turned into the Run's URL set
+│       ├── download/       ← consumes the Wallpaper URL set, writes files
+│       ├── gallery/        ← the site's list, the mirror check, cross-Run memory
+│       └── report/         ← pure analysis: metrics, defects, the Run report
 ├── scripts/                ← the pre-commit branch guard
-└── tests/                  ← the tests, mirroring core/ and docs/
+└── tests/                  ← the tests, mirroring src/ and docs/
 ```
 
 ## Use the glossary's vocabulary

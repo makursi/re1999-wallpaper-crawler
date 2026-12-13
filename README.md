@@ -96,10 +96,10 @@ pnpm check-run
 
 一次运行走四步，每步一个模块：
 
-1. 读官方清单（`core/gallery/gallery-source.ts`）：一次请求拿到全部条目和总数。
-2. 生成待下载的地址集合（`core/discovery/discovery.ts`）：去重后的壁纸地址。
-3. 下载（`core/download/download.ts`）：按 `BATCH_SIZE` 并发，存在的文件跳过，403 重试一次。
-4. 出结论（`core/report/report.ts`、`core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm check-run` 从同一份日志读回来。
+1. 读官方清单（`src/core/gallery/gallery-source.ts`）：一次请求拿到全部条目和总数。
+2. 生成待下载的地址集合（`src/core/discovery/discovery.ts`）：去重后的壁纸地址。
+3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，存在的文件跳过，403 重试一次。
+4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm check-run` 从同一份日志读回来。
 
 每个模块的归属和对应的测试在 [docs/agents/architecture.md](docs/agents/architecture.md)。
 
