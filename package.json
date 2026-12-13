@@ -6,8 +6,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "core:run": "tsx core/main.ts",
-    "check-run": "tsx core/check-run.ts",
+    "core:run": "tsx src/core/main.ts",
+    "check-run": "tsx src/core/check-run.ts",
     "lint": "oxlint --type-aware .",
     "lint:fix": "oxlint --type-aware --fix .",
     "typecheck": "tsc --noEmit",

@@ -10,7 +10,7 @@ in the always-loaded steering file.
 
 ## The Run log is written synchronously, and must stay that way
 
-`core/logger.ts` writes the JSONL Run log through `pino.destination({ sync: true })`
+`src/core/logger.ts` writes the JSONL Run log through `pino.destination({ sync: true })`
 on the main thread, with `pino-pretty` as a plain stream rather than a second
 `transport` target. That costs one blocking write per record and buys the one
 property the log exists for: a transport puts the file sink in a worker thread,
