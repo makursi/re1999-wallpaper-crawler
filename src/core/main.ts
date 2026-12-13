@@ -20,8 +20,6 @@ import { ensureDataLayout } from './data-layout.js'
 import type { DiscoveryResult } from './discovery/discovery.js'
 import { discoverFromList } from './discovery/discovery.js'
 import { downloadBatch } from './download/download.js'
-import type { GalleryList } from './gallery/gallery-source.js'
-import { fetchGalleryList } from './gallery/gallery-source.js'
 import type { GalleryStats } from './gallery/gallery-state.js'
 import {
   mergeGalleryStats,
@@ -32,6 +30,8 @@ import {
 import { createLogger } from './logger.js'
 import type { DownloadOutcome, RunMeta, RunReport } from './report/report.js'
 import { buildRunReport, classifyOutcomes } from './report/report.js'
+import { fetchGalleryList } from './source/re1999/gallery-client.js'
+import type { GalleryList } from './source/re1999/gallery-schema.js'
 import { isWallpaperFile } from './wallpaper-url.js'
 
 // ── helpers ────────────────────────────────────────────────────────

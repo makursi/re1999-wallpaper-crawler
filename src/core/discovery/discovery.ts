@@ -11,9 +11,9 @@
 // what a Wallpaper is, and a captured URL no longer exists to filter.
 
 import type { ImageAsset } from '../assets/image-asset.js'
-import { falsePositivesAmong } from '../gallery/gallery-source.js'
-import type { GalleryList } from '../gallery/gallery-source.js'
 import type { CaptureAudit, DiscoveryStats } from '../report/report.js'
+import { falsePositivesAmong } from '../source/re1999/gallery-schema.js'
+import type { GalleryList } from '../source/re1999/gallery-schema.js'
 import { wallpaperNameOf } from '../wallpaper-url.js'
 
 /** What one Run's Discovery produced. */

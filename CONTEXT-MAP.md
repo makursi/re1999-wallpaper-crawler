@@ -6,17 +6,19 @@
   Wallpaper assets, each with the Gallery's own id, URL and file name.
   Owns: `src/core/discovery/discovery.ts`; orchestrated by `src/core/main.ts` (step 1),
   with the list request itself in Gallery tracking's
-  `src/core/gallery/gallery-source.ts`. Vocabulary in CONTEXT.md → Discovery.
+  `src/core/source/re1999/gallery-client.ts`. Vocabulary in CONTEXT.md → Discovery.
 - **Download** — consumes Discovery's Wallpaper assets and writes files to disk.
   Owns: `src/core/download/download.ts`; orchestrated by `src/core/main.ts` (step 2).
   Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
   check against the data directory's `images/`, and the cross-run memory of
   which entries have been seen.
-  Owns: `src/core/gallery/gallery-source.ts` (the list endpoint),
-  `src/core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`); `src/core/main.ts`
-  fetches the list once as the Run's Discovery (step 1) and writes the state at
-  the end of the Run (step 3). Vocabulary in CONTEXT.md → Gallery tracking.
+  Owns: `src/core/source/re1999/gallery-client.ts` (the list request) and
+  `src/core/source/re1999/gallery-schema.ts` (its payload and completeness),
+  `src/core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`);
+  `src/core/main.ts` fetches the list once as the Run's Discovery (step 1) and
+  writes the state at the end of the Run (step 3). Vocabulary in CONTEXT.md →
+  Gallery tracking.
 - **Wallpaper URL set** (shared) — the vocabulary for what counts as a
   Wallpaper lives in `src/core/wallpaper-url.ts`; the file names Discovery gives
   each asset, the mirror check and the report's Site asset section all read it,
@@ -57,7 +59,8 @@
 | Logging                                  | `src/core/logger.ts` |
 | The pipeline's unit (ImageAsset)         | `src/core/assets/image-asset.ts` |
 | Wallpaper URL set / Site asset rules     | `src/core/wallpaper-url.ts` |
-| Gallery list (site endpoint)             | `src/core/gallery/gallery-source.ts` |
+| Gallery list request (site endpoint)     | `src/core/source/re1999/gallery-client.ts` |
+| Gallery list payload and completeness    | `src/core/source/re1999/gallery-schema.ts` |
 | Gallery state + Mirror gap               | `src/core/gallery/gallery-state.ts` |
 | Analysis/report                          | `src/core/report/report.ts` |
 | Run log reader and verdict               | `src/core/report/run-log.ts` |

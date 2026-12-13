@@ -218,7 +218,8 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ### Discovery pipeline
 
-1. Ask the Gallery list (`src/core/gallery/gallery-source.ts`, one implementation).
+1. Ask the Gallery list (`src/core/source/re1999/gallery-client.ts`, one
+   implementation).
 2. Turn the list into the Run's Discovery (`src/core/discovery/discovery.ts`): the
    deduplicated asset set (each with the Gallery's id, URL and file name), the
    report's `discovery` block, and an empty capture audit.

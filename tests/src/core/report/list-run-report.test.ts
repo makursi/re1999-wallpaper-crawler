@@ -13,11 +13,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { discoverFromList } from '../../../../src/core/discovery/discovery.js'
-import type { GalleryList } from '../../../../src/core/gallery/gallery-source.js'
 import type { GalleryStats } from '../../../../src/core/gallery/gallery-state.js'
 import type { RunMeta } from '../../../../src/core/report/report.js'
 import { buildRunReport, classifyOutcomes } from '../../../../src/core/report/report.js'
 import { assessRun, parseRunReport } from '../../../../src/core/report/run-log.js'
+import type { GalleryList } from '../../../../src/core/source/re1999/gallery-schema.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
 
