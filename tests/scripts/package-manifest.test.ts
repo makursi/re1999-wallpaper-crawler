@@ -19,7 +19,7 @@ import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { isRecord } from '../../scripts/json.js'
-import { shippedDependenciesOf, shippedManifestOf } from '../../scripts/package-manifest.js'
+import { shippedManifestOf } from '../../scripts/package-manifest.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -108,24 +108,5 @@ describe('shippedManifestOf', () => {
   it('refuses a manifest that is not an object, and a blank version', () => {
     expect(() => shippedManifestOf('not a manifest', '2.0.0')).toThrow(/JSON object/)
     expect(() => shippedManifestOf(REPOSITORY, '  ')).toThrow(/version/)
-  })
-})
-
-describe('shippedDependenciesOf', () => {
-  it('reads the dependency map a written manifest declares', () => {
-    // The packager compares the generated lockfile against this map; reading it
-    // here is what keeps the manifest's shape in one module.
-    expect(shippedDependenciesOf({ dependencies: { sharp: SHARP } })).toEqual({ sharp: SHARP })
-  })
-
-  it('answers null for a value that is not a manifest with a dependency map', () => {
-    expect(shippedDependenciesOf({})).toBeNull()
-    expect(shippedDependenciesOf('not a manifest')).toBeNull()
-    expect(shippedDependenciesOf({ dependencies: [] })).toBeNull()
-  })
-
-  it('refuses a dependency whose spec is not a usable string', () => {
-    expect(() => shippedDependenciesOf({ dependencies: { sharp: ' ' } })).toThrow(/sharp/)
-    expect(() => shippedDependenciesOf({ dependencies: { sharp: 1 } })).toThrow(/sharp/)
   })
 })

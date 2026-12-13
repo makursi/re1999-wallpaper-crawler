@@ -1,7 +1,7 @@
 // ── The one product document (#121) ─────────────────────────────────
 //
 // A reader who unzips the release never opens this repository, so `README.md`
-// is the one document they read — `scripts/package.ts` carries it at the archive
+// is the one document they read, and it is the one the archive carried at its
 // root. The manual that used to sit there went with the launcher and the updater
 // (#119), and `README.en.md` is the same document in English.
 //

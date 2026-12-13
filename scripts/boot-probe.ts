@@ -1,10 +1,9 @@
-// ── What the two boot checks share ─────────────────────────────────
+// ── What the boot check drives ─────────────────────────────────────
 //
-// `scripts/smoke:boot` proves the built tree boots and
-// `scripts/package-check.ts` proves the shipped archive installs and boots. They
-// start the program the same way — the manifest's own `npm start`, with the
-// arguments after `--`, from a directory outside the repository — and they ask
-// it the same questions through the page's own API. That common half lives here:
+// `pnpm smoke:boot` (`scripts/smoke-boot.ts`) proves the built tree boots. It
+// starts the program the manifest's own way — `npm start`, with the arguments
+// after `--`, from a directory outside the repository — and asks it the same
+// questions through the page's own API. The driving half lives here:
 //
 //   - the address the Console prints (`WebUI: http://127.0.0.1:<port>/?token=…`),
 //     the boot arguments and the configuration keys a child must not inherit;
@@ -15,12 +14,11 @@
 //   - the `ok - ` report line, the status-payload guard, the exit answer's flag,
 //     the data-directory listing and the failure-detail indent.
 //
-// **What stays in each command** is everything that says what the check means:
-// its own steps (解压 / 安装 / 启动 / 探活 / 退出 versus the smoke's cases), its
-// failure class and Chinese-process wording, its timeouts, its case list and its
-// final summary. The failure factories below are the seam: each command builds
-// its own error from a label and detail, so no `ok - ` line and no printed
-// failure sentence moves into this module.
+// **What stays in the command** is everything that says what the check means:
+// its own steps, its failure class and Chinese-process wording, its timeouts,
+// its case list and its final summary. The failure factories below are the seam:
+// the command builds its own error from a label and detail, so no `ok - ` line
+// and no printed failure sentence moves into this module.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
