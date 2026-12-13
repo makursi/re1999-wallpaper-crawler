@@ -1,6 +1,6 @@
 ---
 name: save-images
-description: Run the wallpaper scraper for the Bluepoch gallery. Use when the user wants to save or re-scrape wallpapers, run the discovery + download pipeline, or check whether a scrape run was clean.
+description: Run the wallpaper scraper for the Bluepoch gallery. Use when the user wants to save or re-scrape wallpapers, or asks whether the newest Run was clean.
 ---
 
 # Save Images
@@ -8,9 +8,8 @@ description: Run the wallpaper scraper for the Bluepoch gallery. Use when the us
 The operating procedure for the wallpaper scraper: ask the Bluepoch site for its
 gallery list, download the Wallpaper URL set to disk, and prove the Run was
 clean. There is no browser in the pipeline — no Chrome, no `@playwright/cli`, no
-session (ADR 0018). The skill lives in `.agents/skills/save-images/` —
-project-local, discovered by any agent harness working in this repo, and it can
-fire on its own when the task matches or when you name it.
+session (ADR 0018) — and nothing is built or served ahead of a Run: the
+repository is the program.
 
 ## The run
 
@@ -53,10 +52,9 @@ Run's first call is ready to send._
 much as for a session. One request to the gallery list (about a second) and the
 download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
 background job has no terminal to watch. The Run has no browser child to outlive
-it, so the wrapper exits with the Run; the proof is still the state, never the
-process exit code.
+it, so the wrapper exits with the Run.
 
-The proof is that state, never the process exit code. Three things say the Run
+The proof is the state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm check-run`** (exit 0 for
 `clean`/`explained`, 1 for `defect`): the Run log carries a `run_report`, the
 Gallery state carries that report's `runId`, and the report's claimed new files
@@ -70,10 +68,8 @@ _Done when a `run_report` is in the Run log, the Gallery state carries the same
 three, and the process exit code is not the proof either way._
 
 **Verify — the Run report.** One command reads the newest Run log and prints the
-Run's verdict: `pnpm check-run`. It compares the Gallery state's `runId` with the
-report's, checks that the report's claimed new files are on disk with non-zero
-size, passes the report's defect block through verbatim, and separates the
-routine classes from the rest:
+Run's verdict, `pnpm check-run`, passing the report's defect block through
+verbatim and separating the routine classes from the rest:
 
 - `clean` (exit 0) — no defect at all.
 - `explained` (exit 0) — only a `discoveryLeak` whose leaked URLs are **all**
@@ -206,8 +202,9 @@ second copy either: they are above, in **Verify**.
 - **docs/adr/** — decision history: 0001 network-first capture (retired by
   0018), 0002 run report in JSONL, 0003 ESM with tsx, 0004 Site asset filter,
   0005 persisted gallery total (superseded), 0006 the gallery list is the
-  source, 0007 the Run log is written synchronously, 0018 Discovery is the
-  gallery list, not a browser crawl.
+  source, 0007 the Run log is written synchronously, 0009 a Run is its Run log,
+  0018 Discovery is the gallery list, not a browser crawl, 0025 the crawler is
+  the program — no Console, no build, no release.
 
 ## Invoking
 
