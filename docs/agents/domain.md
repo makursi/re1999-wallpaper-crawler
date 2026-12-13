@@ -4,8 +4,8 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`CONTEXT-MAP.md`** at the repo root: it names the contexts (Discovery, Download,
-  Gallery tracking, Console) and how they relate. Read it first.
+- **`CONTEXT-MAP.md`** at the repo root: it names the contexts and how they
+  relate. Read it first.
 - **`CONTEXT.md`** at the repo root: the glossary. The map points into it by section
   (`Vocabulary in CONTEXT.md → Discovery`).
 - **`docs/adr/`**: read the ADRs touching the area you're about to work in before
@@ -38,14 +38,12 @@ source tree, and don't create one to match a template.
 │   ├── agents/             ← these files: how agents read the repo
 │   └── notes/              ← one design note per topic, in four fixed parts
 ├── core/                   ← the crawler
-│   ├── discovery/          ← traverses the page, produces the raw capture
+│   ├── discovery/          ← the Gallery list, turned into the Run's URL set
 │   ├── download/           ← consumes the Wallpaper URL set, writes files
 │   ├── gallery/            ← the site's list, the mirror check, cross-Run memory
 │   └── report/             ← pure analysis: metrics, defects, the Run report
-└── web/                    ← the Console, whole
-    ├── server/             ← the service and the one command that starts it
-    ├── src/                ← the page
-    └── api-types.ts        ← the contract the service and the page share
+├── scripts/                ← the pre-commit branch guard
+└── tests/                  ← the tests, mirroring core/ and docs/
 ```
 
 ## Use the glossary's vocabulary
