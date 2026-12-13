@@ -91,8 +91,8 @@ export interface RunReport {
   /**
    * Site assets dropped before Download. A Run has no browser capture to filter
    * any more (#76), so this is always `{ count: 0, urls: [] }`; the section is
-   * kept because `check-run`, the Console and the run-log readers consume it,
-   * and the ADR records that it no longer varies (docs/adr/0018).
+   * kept because `check-run` and the run-log readers consume it, and the ADR
+   * records that it no longer varies (docs/adr/0018).
    */
   siteAssets: { count: number; urls: string[] }
   defects: {

@@ -28,9 +28,8 @@ export type VerdictState = 'clean' | 'explained' | 'defect'
 
 /**
  * One routine defect class the verdict explained — structured data, not a
- * sentence (#47). `check-run` formats these for its terminal output; the page
- * formats the same values in the reader's language, and neither owns the other's
- * words.
+ * sentence (#47). `check-run` is its one formatter; the data stays structured so
+ * each reader can own its own words.
  */
 export type RunExplainedReason =
   | { kind: 'discovery-leak'; urls: string[] }
@@ -224,8 +223,8 @@ export function runReportRecordPresent(logText: string): boolean {
 // It lives here, in the pure layer, because two seams need the same answer: the
 // newest-log pick (`core/run-log-file.ts`) and the verdict's log-to-Run
 // identification (`assessRun`'s `logRunId`), plus the tests. A pattern repeated
-// in the filesystem reader could drift from this one and make the page and
-// `check-run` disagree about which file is a Run log.
+// in the filesystem reader could drift from this one and make the pick and
+// `check-run`'s verdict disagree about which file is a Run log.
 const RUN_LOG_NAME = /^(?:save-wallpapers-|run-)(.+)\.jsonl$/
 
 /**
@@ -278,7 +277,7 @@ function leakAccountedFor(defects: RunDefects, siteAssetUrls: readonly string[])
 
 /**
  * The routine classes that were detected, as structured reasons. Data, not
- * prose: `check-run` is one formatter and the page is another (`#47`).
+ * prose: `check-run` is the formatter (`#47`).
  */
 function explainedDefects(
   defects: RunDefects,

@@ -55,29 +55,32 @@ Two smaller debts were paid in the same iteration:
   The release workflow, the package layout, the updater and the copy the page
   shows are untouched. The iteration is recorded as one `HISTORY.md` entry and rides
   along with the next release that has something to say. (#107, #114)
-- **Every PR proves the Console boots, from a build of all three entries.** One
-  script stages a built tree into a temporary root, starts the program on port 0
-  with the browser suppressed, reads the page URL the program prints (which
-  carries the boot token), and drives the program through the page's own API
-  only: the status route with the token, the instance record on disk, the exit
-  route. Every request goes through the token guard, because a smoke that
-  bypasses the guard proves the wrong thing. It exits non-zero on the first
-  disagreement and prints which one. It needs no `.env`, no browser and no real
-  Run; its only outbound request is the Console's own update check, bounded at
-  three seconds and never fatal. (#108)
+- **Every PR proved the Console boots, from a build of all three entries, until
+  the Console and the build were deleted (#142, ADR 0025).** The script staged a
+  built tree into a temporary root, started the program on port 0 with the
+  browser suppressed, read the page URL the program printed (which carried the
+  boot token), and drove the program through the page's own API only: the
+  status route with the token, the instance record on disk, the exit route.
+  Every request went through the token guard, because a smoke that bypasses the
+  guard proves the wrong thing. It exited non-zero on the first disagreement and
+  printed which one. It needed no `.env`, no browser and no real Run; its only
+  outbound request was the Console's own update check, bounded at three seconds
+  and never fatal. (#108)
 - **Three cases, one script.** A complete tree boots and answers; a tree with one
   artifact removed refuses to boot with the boot refusal and a non-zero code; and
   `update.js`, run against a package with no installation pointer, refuses in
   Chinese with a non-zero code — so the updater's bundle is proven to load too.
   The refusal cases are the reason the script exists in CI at all: a rule only
   the artifact can demonstrate. (#108)
-- **CI gains two steps, not a job.** Build the program, then boot it, inside the
-  existing required check, after the tests — branch protection already expects
-  one required check, and a second job would have to be added to it. All three
-  entries compile; the Console boots and the updater's refusal runs, while
-  `run.js` is compiled but never executed. Windows-only surfaces (the launchers,
-  the updater's real folder swap, the junction layout) stay uncovered by design
-  and are named as a limit in the script's own comment. (#108)
+- **CI gained two steps, not a job, until the build and the boot check were
+  removed with the Console (#142, ADR 0025).** Build the program, then boot it,
+  inside the existing required check, after the tests — branch protection
+  already expected one required check, and a second job would have had to be
+  added to it. All three entries compiled; the Console booted and the updater's
+  refusal ran, while `run.js` was compiled but never executed. Windows-only
+  surfaces (the launchers, the updater's real folder swap, the junction layout)
+  stayed uncovered by design and were named as a limit in the script's own
+  comment. (#108)
 - **The boot check is a script, not a unit test.** It needs a real process, a
   real socket and a temporary application root — the boundary the unit tests
   deliberately stop at — so it is a command in the command table and a CI step,

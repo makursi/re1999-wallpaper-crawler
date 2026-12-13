@@ -8,9 +8,9 @@ drifts.
 ## Where the standards live
 
 - **Code style** — `AGENTS.md`, the "Code style" section: lint and format, the
-  language and module shape, the page's file buckets and naming, and the
-  service's transport adapter. The toolchain's configuration is the source of
-  truth beneath it, and this document does not repeat what it enforces.
+  language and module shape, and the rule that a CLI entry is glue. The
+  toolchain's configuration is the source of truth beneath it, and this document
+  does not repeat what it enforces.
 - **The steering file's ceiling** — `tests/docs/steering-file.test.ts`, which
   enforces the 24,000-byte budget and states the disclosure rule its failure
   message carries: `AGENTS.md` is a map, not a manual. It stays inside that

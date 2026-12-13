@@ -54,8 +54,13 @@ function write(file: string, text = 'x'): void {
   fs.writeFileSync(file, text, 'utf8')
 }
 
+/** A thumb the deleted Console left in a pre-#80 checkout's cache. */
+function consoleCacheThumb(appRoot: string): string {
+  return path.join(appRoot, 'web', '.console-cache', 'thumbnails', '1013_hash.jpg')
+}
+
 describe('dataLayoutOf', () => {
-  it('places the Mirror, the Run logs and the thumbnails under the injected data root', () => {
+  it('places the Mirror and the Run logs under the injected data root', () => {
     const { appRoot, dataRoot } = installation('data-layout-paths-')
 
     expect(dataLayoutOf({ appRoot, dataRoot })).toEqual({
@@ -64,7 +69,6 @@ describe('dataLayoutOf', () => {
       markerFile: path.join(dataRoot, 'layout.json'),
       imagesDir: path.join(dataRoot, 'images'),
       logDir: path.join(dataRoot, 'logs'),
-      cacheDir: path.join(dataRoot, 'cache', 'thumbnails'),
       galleryStateFile: path.join(dataRoot, 'images', '.gallery-state.json'),
     })
   })
@@ -87,14 +91,6 @@ describe('dataLayoutOf', () => {
     expect(dataLayoutOf({ appRoot, dataRoot: elsewhere }).imagesDir).toBe(
       path.join(elsewhere, 'images'),
     )
-  })
-
-  it('keeps the thumbnail cache outside the Mirror', () => {
-    const { appRoot, dataRoot } = installation('data-layout-cache-')
-    const layout = dataLayoutOf({ appRoot, dataRoot })
-
-    expect(layout.cacheDir.startsWith(layout.imagesDir)).toBe(false)
-    expect(layout.cacheDir.startsWith(dataRoot)).toBe(true)
   })
 })
 
@@ -187,21 +183,18 @@ describe('ensureDataLayout', () => {
     })
   })
 
-  it('moves a legacy checkout’s images, logs and thumbnail cache by rename', () => {
+  it('moves a legacy checkout’s images and logs by rename, leaving its Console cache alone', () => {
     const { appRoot, dataRoot } = installation('data-layout-legacy-')
     write(path.join(appRoot, 'images', '1013_hash.jpg'), 'wallpaper')
     write(path.join(appRoot, 'logs', 'run-2026-10-18T01-03-31.jsonl'), '{"type":"run_meta"}\n')
-    write(path.join(appRoot, 'web', '.console-cache', 'thumbnails', '1013_hash.jpg'), 'thumb')
+    // The deleted Console's thumbnail cache: disposable, so not migrated.
+    write(consoleCacheThumb(appRoot), 'thumb')
 
     const result = ensureDataLayout({ appRoot, dataRoot })
 
     expect(result).toMatchObject({ ok: true })
     if (!result.ok) throw new Error(result.refusal.message)
-    expect(result.ready.migrated.map(move => move.kind).toSorted()).toEqual([
-      'cache',
-      'images',
-      'logs',
-    ])
+    expect(result.ready.migrated.map(move => move.kind).toSorted()).toEqual(['images', 'logs'])
     // The data is intact, under the new root.
     expect(fs.readFileSync(path.join(dataRoot, 'images', '1013_hash.jpg'), 'utf8')).toBe(
       'wallpaper',
@@ -209,14 +202,26 @@ describe('ensureDataLayout', () => {
     expect(
       fs.readFileSync(path.join(dataRoot, 'logs', 'run-2026-10-18T01-03-31.jsonl'), 'utf8'),
     ).toBe('{"type":"run_meta"}\n')
-    expect(
-      fs.readFileSync(path.join(dataRoot, 'cache', 'thumbnails', '1013_hash.jpg'), 'utf8'),
-    ).toBe('thumb')
-    // Nothing is left behind in the program directory.
+    // The images and logs are moved out of the application root; the cache is
+    // exactly where it was. A deletion is proved by the gates passing and the
+    // entry still running, not by a test that names the deletion.
     expect(fs.existsSync(path.join(appRoot, 'images'))).toBe(false)
     expect(fs.existsSync(path.join(appRoot, 'logs'))).toBe(false)
-    expect(fs.existsSync(path.join(appRoot, 'web', '.console-cache'))).toBe(false)
+    expect(fs.readFileSync(consoleCacheThumb(appRoot), 'utf8')).toBe('thumb')
     expect(fs.existsSync(path.join(dataRoot, 'layout.json'))).toBe(true)
+  })
+
+  it('starts a checkout whose only leftover is the Console’s cache, moving nothing', () => {
+    const { appRoot, dataRoot } = installation('data-layout-legacy-cache-only-')
+    write(consoleCacheThumb(appRoot), 'thumb')
+
+    const result = ensureDataLayout({ appRoot, dataRoot })
+
+    expect(result).toMatchObject({ ok: true })
+    if (!result.ok) throw new Error(result.refusal.message)
+    expect(result.ready.migrated).toEqual([])
+    expect(snapshot(dataRoot)).toEqual({ 'layout.json': expect.any(String) })
+    expect(fs.readFileSync(consoleCacheThumb(appRoot), 'utf8')).toBe('thumb')
   })
 
   it('recognises a checkout that configured its own Mirror and log names', () => {

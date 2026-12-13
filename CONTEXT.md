@@ -10,15 +10,16 @@ URL set**.
 
 Every entry names its term in English, the language the code, the Run log and
 the contracts are written in. The parenthesis carries the term's Chinese
-canonical name — the word the bilingual interface says (`web/src/i18n/messages.ts`,
-docs/adr/0014) — so a reader meeting 「镜像」 on the page can find Mirror here.
+canonical name — the word the program's own Chinese copy uses, in a Run's output
+and in its data-layout refusals — so a reader meeting 「镜像」 there can find
+Mirror here.
 
 ### Shared
 
 **Wallpaper (壁纸)**:
 An image the gallery lists, queued for download to disk. The Gallery list is
-what decides this; the Site asset rules are the older vocabulary, kept for the
-Console's tile check (ADR 0018).
+what decides this; the Site asset rules are the older vocabulary for "is this a
+Wallpaper", kept off the Run's path (ADR 0018).
 _Avoid_: picture, background, 图片, 背景
 
 **Wallpaper URL set**:
@@ -118,29 +119,6 @@ The second download attempt after a 403, sent with full browser headers
 policy, not auth: no session cookie is sent (ADR 0018).
 _Avoid_: header escalation
 
-### Console
-
-**Console (本地控制台)**:
-The repository's only human entry: one command starts a local service that
-serves a page in the browser. The page starts and watches Runs, reads the newest
-Run's verdict, and shows the Mirror against the Gallery list; it writes neither
-the Mirror nor a Run log, and with no usable `.env` it still opens and says what
-to create. It holds exactly one control over the program's life — an **exit**
-(the page's Exit, beside the window), never a stop or pause of a Run alone: it
-ends the whole program, and it asks first while a Run is in flight, by the same
-rule as the terminal signal (docs/adr/0022). The command line — `core:run` and
-`check-run` — is the agent's interface, not a user's path. Its HTTP surface is an
-**adapter**, and that is the test of whether a change belongs there: it
-*identifies* the caller (token, `Host`, `Origin`), *gathers inputs* (the injected
-readers) and *speaks HTTP* (status codes, headers, bytes). Every judgement — one
-Run at a time, an Orphaned Run's cleanup, the Mirror-against-Gallery gap, the
-verdict, whether an exit must ask — stays in
-the module that owns it, so a route never invents a status for a domain state;
-translating a request-level refusal (a malformed name, a missing file) is the
-route's, because that is the HTTP vocabulary itself.
-See docs/adr/0008, docs/adr/0016, docs/adr/0017 and docs/adr/0022.
-_Avoid_: GUI, dashboard, admin panel, web app
-
 ### Diagnostics
 
 **Run (运行)**:
@@ -149,18 +127,23 @@ download summary, producing one JSONL log and one Run report.
 _Avoid_: execution, session run
 
 **Run log (运行日志)**:
-The one JSONL file a Run writes, from its first `run_meta` record to its
-`run_report`. It is that Run's audit trail, so the Run is only verifiable
-through it: a Run log that stops before `run_report` is a defect in the log,
-**not** evidence that the Run failed. See docs/adr/0007.
+The one JSONL file a Run writes, opened by its `run_meta` record and closed by
+its `run_report`. The report is the last structured Run event, not the file's
+last line: the Run logs the report and then prints its terminal summary into the
+same stream, so untracked summary lines follow it. It is that Run's audit trail,
+so the Run is only verifiable through it: a Run log that stops before
+`run_report` is a defect in the log, **not** evidence that the Run failed. See
+docs/adr/0007 and docs/adr/0025.
 _Avoid_: log file, log output, 日志
 
 **Orphaned Run (孤儿运行)**:
 A Run left over from an earlier session, identified from the Run log directory
 alone: a log with a `run_meta`, no `run_report` and a recent modification time.
-A state, not an error path — a missing Run report is a defect in the log, not
-evidence that the Run failed (see docs/adr/0007). The Console reports it and can
-clean it up, after which a new Run can start.
+It names a log defect, not an error path — a missing Run report is a defect in
+the log, not evidence that the Run failed (see docs/adr/0007). Nothing reports it
+and nothing cleans it up: there is no service to surface it, and the log
+directory is the only place it is visible. Do not look for a reporter; name the
+state and read the log as the record it is (docs/adr/0025).
 _Avoid_: stuck Run, zombie Run, dead Run, hung Run
 
 **Run 稳定性 (Run stability)**:
@@ -202,73 +185,18 @@ The first log record of a Run carrying runId, timestamps, and a config
 snapshot, so cross-run analysis is not confounded by config drift.
 _Avoid_: header, preamble
 
-### Distribution
-
-**Portable package (便携包)**:
-The folder the release zip unpacks to: the program root itself — its one
-document, the licence, the manifest with its generated lockfile, the npm
-configuration, the generated site configuration, the two entries and the page —
-plus its own `data\` child, created on the first start. There is no
-runtime, no launcher, no updater and no installer in it.
-_Avoid_: installer, app, 安装包
-
-**Program directory (程序目录)**:
-The install folder itself: the directory the release zip extracted to. It is
-where the program runs from, its `package.json` is the shipped manifest, and
-`data\` is its `data` child — there is no `app\` level and no sibling directory
-for the program. Whoever extracted it knows where it is, so nothing
-outside it records the address: the install pointer is retired.
-`install root` is the same folder's name in the build and packaging code: the
-folder that was unzipped, which is the program root, whose `data` child is the
-data directory.
-_Avoid_: app, program folder, install pointer, 安装指针
+### Data
 
 **Data directory (数据目录)**:
-The program directory's `data\` child: the Mirror
-(`images\`), the Run logs (`logs\`), the thumbnail cache (`cache\`) and
-`user.env`. A release never carries it, no update touches it, and moving it is
-the update's second step, done by hand.
+The program root's `data/` child — the checkout's own `data/`, or
+`RE1999_DATA_ROOT` when a caller points the data elsewhere. It holds the Mirror
+(`images/`), the Run logs (`logs/`) and the user's `user.env`, and `layout.json`
+is the layout's version marker. The program neither creates nor reads a thumbnail
+cache, and a `cache/` an earlier version left behind is left exactly where it is,
+unread and undeleted. The program only reads and writes inside the data directory
+and never deletes; moving or removing it is the owner's act
+(docs/adr/0019, docs/adr/0025).
 _Avoid_: storage, workspace, user folder
-
-**Artifact (制品)**:
-A built file a release carries — the two entries (Console and Run) and the page —
-as opposed to source. The updater's third entry went with the updater (#119). A
-shipped program runs its artifacts as they are and compiles nothing. Not the
-Release page's 下载文件, which is the portable package those artifacts travel in
-(ADR 0023).
-_Avoid_: build output, bundle, binary, 下载文件, assets
-
-**Start command (启动命令)**:
-The shipped manifest's one script, `npm start` (a zero-argument `node server.js`),
-run from the program directory. npm runs the script with the package root as the
-working directory, which is what makes the program root and its `data\` child the
-two defaults. The launcher is retired: the start is this command, not a `.bat`.
-_Avoid_: launcher, starter, shortcut, .bat, 启动器
-
-**Update (更新)**:
-The three documented steps: extract the new zip into a new folder, move the old
-`data\` into it, delete the old folder. The program never replaces itself and
-nothing in it deletes a user-visible directory; the updater is retired.
-_Avoid_: updater, patcher, in-place update, 更新器
-
-**Fallback point (回退点)**:
-The previous install folder still on disk, kept until the new one has run
-at least once; rolling back is moving `data\` back and starting the old folder.
-There is no `app.old\`, no automatic rollback and no generation counter.
-_Avoid_: backup, snapshot, rollback generation, app.old
-
-**Site-constants template (站点常量模板)**:
-The committed source of the configuration a release carries: the game's site
-constants, never the owner's local settings. The packager writes it as the
-program directory's root `.env`.
-_Avoid_: .env, default config, sample config
-
-**Release notes (发布说明)**:
-The body of a Release, cut verbatim from one version section of `CHANGELOG.md`
-and written to the fixed template that changelog's header states: seven `###`
-sections in a fixed order, no preamble line, no personal pronouns. The release
-job refuses a section that breaks it (ADR 0023).
-_Avoid_: 正文, release description, notes
 
 ## Architecture
 

@@ -1,5 +1,11 @@
 # The release is a flat folder installed with npm
 
+> **Superseded (2026-12-13) by the web-layer removal (#142, ADR 0025).** The
+> release pipeline, the Console and the page this note describes were deleted
+> (#143–#148), so there is no build, no archive, no install and no release any
+> more. This note is kept as the dated record it is; the decision that replaced
+> it is recorded in `docs/notes/web-layer-removal.md` and ADR 0025.
+
 ## The question
 
 Spec #116's trigger was the shape of the release, not anything the crawler did.

@@ -36,8 +36,11 @@ jobs:
           runtime: node@24
           cache: true
 
-      # No `.env` is needed: the unit tests cover pure logic (report, gallery,
-      # wallpaper URL set, Console service) and never import `core/config.ts`.
+      # No `.env` is needed: the unit tests build their own configuration
+      # inputs, and the end-to-end test spawns the real entry with both roots
+      # injected and `BASE_ORIGIN` pointing at its own stub server. The child
+      # does import `core/config.ts`, so its configuration comes from the
+      # environment this suite sets, never from a checked-in file.
 
       - name: Lint
         run: pnpm lint
@@ -48,22 +51,5 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      # The Console's page is this repository's build artifact: the start
-      # command builds it, and CI proves it still builds (docs/adr/0011).
-      - name: Build web bundle
-        run: pnpm build:web
-
       - name: Test
         run: pnpm test
-
-      # #108: `build/` is the program, and only a booted artifact catches the
-      # bundling seam typecheck, lint and the unit tests cannot (the
-      # `createRequire` banner in `scripts/build.ts` is why). The command stages
-      # the built tree into a temporary root, drives the page's own API, and
-      # proves a tree missing an artifact refuses. Both steps stay inside this
-      # one required check; a second job would have to join branch protection.
-      - name: Build program
-        run: pnpm build
-
-      - name: Boot built tree
-        run: pnpm smoke:boot

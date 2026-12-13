@@ -1,10 +1,10 @@
-// ── The Run log directory, as both entries read it (B5) ─────────────
+// ── The Run log directory, as the command reads it (B5) ─────────────
 //
-// The pick and the probe are the two facts `check-run` and the Console's reader
-// share; they are extracted into `core/run-log-file.ts` so the page and the
-// command cannot drift. `check-run`'s own printed output was diffed byte for
-// byte by hand when the extraction landed, so what these pin is the two
-// shared decisions themselves: ordering by the name's runId across both
+// The pick and the probe are the two facts `check-run` reads out of the Run log
+// directory; they are extracted into `core/run-log-file.ts` so the command's
+// reader cannot drift from the verified one. `check-run`'s own printed output
+// was diffed byte for byte by hand when the extraction landed, so what these pin
+// is the two decisions themselves: ordering by the name's runId across both
 // prefixes (never by mtime, never by the whole name), and a probe that counts a
 // file only with a non-zero size.
 

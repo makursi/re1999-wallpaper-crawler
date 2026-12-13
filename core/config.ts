@@ -17,14 +17,14 @@ import { DATA_LAYOUT_FILE_NAME, DataLayoutError, layoutRefusalOf } from './data-
 // The pipeline's configuration, parsed at module load: an unusable pair of
 // layers throws here, before a Run can start, and every consumer below imports
 // the constants it produced. The schema and the layered file read live in
-// `core/config-read.ts`, which is also what the Console reads without throwing —
-// importing *this* module is the strict parse, deliberately (#57).
+// `core/config-read.ts`, which never throws — importing *this* module is the
+// strict parse, deliberately (#57).
 //
 // The two roots are inputs: `resolveAppRoot` reads the environment a caller sets
 // (`RE1999_APP_ROOT`) and falls back to the process's working directory for a
-// source run or `npm start`; `dataRootOf` reads `RE1999_DATA_ROOT` or the
-// root's own `<root>/data`. Nothing here looks at its own module's location
-// (#78); the data directory is a child of the app root by default (#117).
+// source run; `dataRootOf` reads `RE1999_DATA_ROOT` or the root's own
+// `<root>/data`. Nothing here looks at its own module's location (#78); the data
+// directory is a child of the app root by default (#117).
 
 const APP_ROOT = resolveAppRoot()
 const DATA_ROOT = dataRootOf(APP_ROOT)
@@ -47,18 +47,17 @@ if (layoutRefusal !== null) throw new DataLayoutError(layoutRefusal)
 // schema does not carry (the logger's `LOG_LEVEL`) was visible to whoever read
 // the environment. Keep that half of dotenv's semantics for the pipeline,
 // without overriding a real environment variable: this is a fresh process per
-// Run, and the Console — which deliberately never loads the files — imports
-// `core/config-read.ts`, not this module.
+// Run.
 for (const [key, value] of Object.entries(layered.env)) {
   if (value !== undefined && process.env[key] === undefined) process.env[key] = value
 }
 
 // ── exports ───────────────────────────────────────────────────────
 
-/** The application root: where `.env` and the built page live. */
+/** The application root: where `.env` lives. */
 export { APP_ROOT }
 
-/** The user's data directory: the Mirror, the Run logs, the cache and `user.env`. */
+/** The user's data directory: the Mirror, the Run logs and `user.env`. */
 export { DATA_ROOT }
 
 /** The one startup line saying the user's overrides were loaded, or `null`. */
