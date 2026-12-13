@@ -149,7 +149,7 @@ describe('a Run round trip over a temporary data directory', () => {
     )
     expect(outcomes[0]).toMatchObject({ kind: 'ok', filename: '1024_new.jpg' })
 
-    // 3. The Gallery state write, and the same reader `check-run`/the Console use.
+    // 3. The Gallery state write, and the same reader `check-run` uses.
     // A moved `images/.gallery-state.json` with `version: 1` still reads: the
     // migration moves the file, it does not reinterpret its contents.
     expect(readGalleryState(data.galleryStateFile)?.runId).toBe('2026-10-20T00-00-00')
@@ -168,7 +168,7 @@ describe('a Run round trip over a temporary data directory', () => {
     )
     writeGalleryState(data.galleryStateFile, state)
 
-    // 4. The readers the Run's verdict and the Console depend on.
+    // 4. The readers `check-run`'s verdict depends on.
     expect(newestRunLogName(data.logDir)).not.toBeNull()
     expect(createFileProbe(data.imagesDir)('1024_new.jpg')).toBe(true)
     expect(readGalleryState(data.galleryStateFile)?.runId).toBe('2026-10-21T00-00-00')

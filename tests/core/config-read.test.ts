@@ -83,7 +83,7 @@ describe('readConfig', () => {
   })
 
   it('answers “no usable configuration” for an absent .env rather than throwing', () => {
-    // A fresh clone: `.env` is gitignored, so the Console meets exactly this.
+    // A fresh clone: `.env` is gitignored, so the tolerant read meets exactly this.
     expect(readConfig({})).toBeNull()
   })
 
@@ -145,7 +145,7 @@ describe('readLayeredConfig', () => {
   })
 
   it('answers null for an absent app .env rather than throwing', () => {
-    // The fresh clone the Console has to boot on: no file, no throw.
+    // The fresh clone: no file, no throw.
     expect(readLayeredConfig({ ...installationWith(), env: {} }).values).toBeNull()
   })
 
@@ -269,7 +269,7 @@ describe('readLayeredConfig', () => {
 })
 
 describe('parseConfig', () => {
-  it('throws on the absent environment the Console tolerates — the Run’s fail-fast', () => {
+  it('throws where the tolerant read answers null — the Run’s fail-fast', () => {
     expect(() => parseConfig({})).toThrow(ZodError)
   })
 
@@ -285,8 +285,8 @@ describe('siteConfig', () => {
   const defaultImagesDir = path.join(dataRoot, 'images')
 
   it('reads the same Mirror and Run log directory a Run would when .env supplies nothing', () => {
-    // The Console's defaults are the schema's: the page degrades to "not read",
-    // never to a different Mirror than the Run writes into.
+    // The defaults are the data layout's: with no usable configuration the read
+    // still names the Mirror the Run writes into, never a different one.
     expect(siteConfig(projectRoot, null, dataRoot)).toEqual({
       dataRoot,
       imagesDir: defaultImagesDir,

@@ -35,12 +35,10 @@ function line(text: string): void {
 
 /**
  * One explained reason, as this command prints it. The verdict carries the
- * reason as data (#47) and this is the terminal's own format of it — the page
- * formats the same value in its reader's language, and the two never share a
- * sentence.
+ * reason as data (#47) and this is its one formatter: the terminal's own format,
+ * English like the rest of this command's output.
  */
 function describeExplained(reason: RunExplainedReason): string {
-  // Layering: the terminal is English, the page's rows are the dictionary's copy.
   return reason.kind === 'discovery-leak'
     ? `discoveryLeak: ${reason.urls.join(', ')}`
     : `mirrorGap: extra ${reason.count}`
@@ -57,9 +55,8 @@ type LogReading =
   | { kind: 'text'; file: string; text: string }
 
 function readNewestLog(dir: string): LogReading {
-  // The newest log is `core/run-log-file.ts`'s pick — the same function the
-  // Console's reader calls, so the page and this command can never disagree
-  // about which Run is the newest.
+  // The newest log is `core/run-log-file.ts`'s pick — the one function that
+  // answers "which Run is newest", so the pick and the verdict cannot disagree.
   const file = newestRunLogPath(dir)
   if (file === null) return { kind: 'none' }
   try {

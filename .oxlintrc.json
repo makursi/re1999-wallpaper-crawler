@@ -7,31 +7,26 @@
     "correctness": "error",
     "suspicious": "warn"
   },
-  "plugins": ["oxc", "typescript", "unicorn", "import", "node", "promise", "vitest", "vue"],
+  "plugins": ["oxc", "typescript", "unicorn", "import", "node", "promise", "vitest"],
   "rules": {
     // `!= null` is deliberate: it catches both null and undefined (see
     // report.ts › classifyOutcomes).
     "eqeqeq": ["error", "always", { "null": "ignore" }],
     "no-debugger": "error",
     "no-console": ["warn", { "allow": ["error"] }],
-    // Loading dotenv for its side effect is the point of the import, and so are
-    // UnoCSS's generated stylesheet and the self-hosted font packages: the
-    // virtual module *is* the stylesheet, and a `@fontsource-variable` import
-    // *is* its `@font-face` rules, so there is no binding to assign.
-    "import/no-unassigned-import": [
-      "warn",
-      { "allow": ["dotenv/config", "virtual:uno.css", "@fontsource-variable/*"] }
-    ],
+    // Loading dotenv for its side effect is the point of the import: there is no
+    // binding to assign.
+    "import/no-unassigned-import": ["warn", { "allow": ["dotenv/config"] }],
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "warn",
     // The two pointer checks share one asserting helper, `pointerResolves`, so
     // the rule has to know it by name or both test bodies read as assertionless.
     "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "pointerResolves"] }]
   },
-  // `web/dist` (the built page) and `web/.console-cache` (the thumbnail cache)
-  // are deliberately NOT listed below: `.gitignore` owns both exclusions and
-  // this tool honours it on its walk (conventions §8.2), so listing them here
-  // again would only duplicate the reason. An explicit path is still visited —
-  // which is why the build output stays gitignored rather than being linted.
+  // `.env`, `data/` and `explain/` are deliberately NOT listed below:
+  // `.gitignore` owns those exclusions and this tool honours it on its walk
+  // (conventions §8.2), so listing them here again would only duplicate the
+  // reason. An explicit path is still visited, which is why the user's data is
+  // gitignored rather than being linted.
   "ignorePatterns": ["node_modules", "images", "logs", ".playwright", ".playwright-cli", "**/*.md"]
 }

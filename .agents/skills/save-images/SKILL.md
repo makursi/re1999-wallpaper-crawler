@@ -49,13 +49,12 @@ _Done when `.env` is known to validate, and the sandbox-access request for the
 Run's first call is ready to send._
 
 **Run — one command, launched as a background job.** `pnpm core:run`
-(tsx runs `core/main.ts`). This is internal tooling: the human path is the
-WebUI (`pnpm webui`), which starts and watches the same pipeline from the
-page, so send a user there rather than to this command. One request to the
-gallery list (about a second) and the download batches stream into
-`data/logs/run-<ts>.jsonl` — in the log, since a background job has no terminal to
-watch. The Run has no browser child to outlive it, so the wrapper exits with the
-Run; the proof is still the state, never the process exit code.
+(tsx runs `core/main.ts`). It is the one command that starts a Run, for a user as
+much as for a session. One request to the gallery list (about a second) and the
+download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
+background job has no terminal to watch. The Run has no browser child to outlive
+it, so the wrapper exits with the Run; the proof is still the state, never the
+process exit code.
 
 The proof is that state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm check-run`** (exit 0 for
