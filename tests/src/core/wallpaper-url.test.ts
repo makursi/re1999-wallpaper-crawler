@@ -26,6 +26,7 @@ describe('isImageUrl', () => {
     expect(isImageUrl('blob:https://x/y')).toBe(false)
     expect(isImageUrl('https://re.bluepoch.com/home/detail.html')).toBe(false)
     expect(isImageUrl('https://cdn.com/folder/')).toBe(false)
+    expect(isImageUrl('https://cdn.com/favicon.ico')).toBe(false)
   })
 })
 

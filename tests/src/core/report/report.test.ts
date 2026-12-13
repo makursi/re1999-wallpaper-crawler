@@ -6,11 +6,7 @@ import type {
   DownloadOutcome,
   RunMeta,
 } from '../../../../src/core/report/report.js'
-import {
-  buildRunReport,
-  classifyOutcomes,
-  detectLeaks,
-} from '../../../../src/core/report/report.js'
+import { buildRunReport, classifyOutcomes } from '../../../../src/core/report/report.js'
 
 function ok(
   url: string,
@@ -100,43 +96,6 @@ describe('classifyOutcomes', () => {
     expect(m.failed).toBe(0)
     expect(m.successRate).toBe(0)
     expect(m.rescueRate).toBe(0)
-  })
-})
-
-describe('detectLeaks', () => {
-  it('flags non-image URLs mixed into the set', () => {
-    const urls = [
-      'https://re.bluepoch.com/home/detail.html',
-      'https://cdn.com/a.jpg',
-      'https://cdn.com/b.png',
-      'https://cdn.com/c.webp?size=large',
-      'https://cdn.com/favicon.ico',
-    ]
-    expect(detectLeaks(urls)).toEqual([
-      'https://re.bluepoch.com/home/detail.html',
-      'https://cdn.com/favicon.ico',
-    ])
-  })
-
-  it('ignores query strings, hashes and uppercase extensions', () => {
-    const urls = [
-      'https://cdn.com/wallpaper.JPG?w=1920#top',
-      'https://cdn.com/wallpaper.webp?token=abc123',
-    ]
-    expect(detectLeaks(urls)).toEqual([])
-  })
-
-  it('flags data: and blob: URIs as leaks', () => {
-    expect(
-      detectLeaks(['data:image/png;base64,AAA', 'blob:https://x/y', 'https://cdn.com/ok.jpg']),
-    ).toEqual(['data:image/png;base64,AAA', 'blob:https://x/y'])
-  })
-
-  it('flags extension-less and directory URLs', () => {
-    expect(detectLeaks(['https://cdn.com/somepath', 'https://cdn.com/folder/'])).toEqual([
-      'https://cdn.com/somepath',
-      'https://cdn.com/folder/',
-    ])
   })
 })
 

@@ -1,7 +1,6 @@
 // ── types ──────────────────────────────────────────────────────────
 
 import type { GalleryStats } from '../gallery/gallery-state.js'
-import { isImageUrl } from '../wallpaper-url.js'
 
 export type DownloadOutcome =
   | {
@@ -92,10 +91,6 @@ export interface RunReport {
 }
 
 // ── pure analysis helpers ──────────────────────────────────────────
-
-export function detectLeaks(urls: string[]): string[] {
-  return urls.filter(u => !isImageUrl(u))
-}
 
 export function classifyOutcomes(outcomes: DownloadOutcome[]): DownloadMetrics {
   const metrics: DownloadMetrics = {
