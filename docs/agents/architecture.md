@@ -12,7 +12,7 @@ the modules and tests change.
 
 ```
 src/                             — the program's source root (a layout, not a layer — ADR 0026)
-├── application/                 — the composition root and the use cases
+├── application/                 — the composition root (the use cases arrive with #160)
 │   └── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both entries and the logger and HTTP client for a Run (exercised by the end-to-end entry test)
 ├── core/                        — the rules: no rule module reads a configuration or opens a file of its own accord; the two entries (glue) still live here until #160 moves them
 │   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
