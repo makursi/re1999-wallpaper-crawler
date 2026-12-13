@@ -1,10 +1,11 @@
 // ── The Run log directory, as the filesystem sees it ────────────────
 //
-// The two facts `src/core/check-run.ts` needs about the Run log directory: which
-// `run-*.jsonl` (or legacy `save-wallpapers-*.jsonl`) is newest, and whether a
-// claimed new file is on disk with a non-zero size. The verdict is
-// `assessRun`'s and the probe is one of its *inputs*, so the reading and the
-// verdict name the same log.
+// The two facts the check command's service
+// (`src/application/services/verdict.service.ts`) reads from the Run log
+// directory: which `run-*.jsonl` (or legacy `save-wallpapers-*.jsonl`) is
+// newest, and whether a claimed new file is on disk with a non-zero size. The
+// verdict is `assessRun`'s and the probe is one of its *inputs*, so the reading
+// and the verdict name the same log.
 //
 // It lives at the `src/core/` root on purpose: `src/core/report/**` is pure and keeps the
 // filesystem out of the verdict; this module is where that reading happens.
@@ -49,14 +50,14 @@ export function newestRunLogName(dir: string): string | null {
   return runLogs.at(-1)?.name ?? null
 }
 
-/** The newest Run log's whole path — the file `check-run` prints and reads. */
+/** The newest Run log's whole path — the file the check command prints and reads. */
 export function newestRunLogPath(dir: string): string | null {
   const name = newestRunLogName(dir)
   return name === null ? null : path.join(dir, name)
 }
 
 /**
- * The file probe `check-run` uses: a Run report's claimed new file is a
+ * The file probe the check command uses: a Run report's claimed new file is a
  * Wallpaper filename, named the way Download names them (ADR 0004 / the Mirror
  * check), so the probe resolves it inside the Mirror rather than re-deriving
  * anything from a URL. It counts only with a non-zero size, so an empty file

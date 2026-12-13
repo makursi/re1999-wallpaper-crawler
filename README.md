@@ -29,10 +29,10 @@ BASE_ORIGIN=https://re.bluepoch.com
 ## 运行
 
 ```sh
-pnpm core:run
+pnpm wallpaper run
 ```
 
-程序请求官网的 Gallery 列表，把图片下载到 `data/images/`。第一次运行要把整份清单下载下来，之后每次只补新增的。
+程序请求官网的 Gallery 列表，把图片下载到 `data/images/`。第一次运行要把整份清单下载下来，之后每次只补新增的。只有 `pnpm wallpaper` 一个命令，`run` 开始抓取，`check` 检查最近一次运行。
 
 一次运行结束时的终端摘要，数字取决于当天的官方清单：
 
@@ -54,7 +54,7 @@ pnpm core:run
 ## 检查最近一次运行
 
 ```sh
-pnpm check-run
+pnpm wallpaper check
 ```
 
 它读取 `data/logs/` 里最新的一份运行日志，打印这次运行的结论：
@@ -99,7 +99,9 @@ pnpm check-run
 1. 读官方清单（`src/core/source/re1999/gallery-client.ts`）：一次请求拿到全部条目和总数。
 2. 生成待下载的地址集合（`src/core/discovery/discovery.ts`）：去重后的壁纸地址。
 3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，存在的文件跳过，403 重试一次。
-4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm check-run` 从同一份日志读回来。
+4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm wallpaper check` 从同一份日志读回来。
+
+这四步由 `src/application/services/run.service.ts` 串起来，命令入口在 `src/interfaces/cli/`。
 
 每个模块的归属和对应的测试在 [docs/agents/architecture.md](docs/agents/architecture.md)。
 

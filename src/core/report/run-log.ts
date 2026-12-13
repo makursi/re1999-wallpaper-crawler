@@ -6,7 +6,7 @@
 // mechanical rather than four hand-written parses and a reconciliation done in
 // the agent's head.
 //
-// The module is pure: the filesystem stays in the CLI entry (`src/core/check-run.ts`),
+// The module is pure: the filesystem stays in `src/application/services/verdict.service.ts`,
 // which passes in the file check as a probe. That is what keeps the verdict
 // testable without a filesystem.
 //
@@ -66,8 +66,9 @@ export type VerdictState = 'clean' | 'explained' | 'defect'
 
 /**
  * One routine defect class the verdict explained — structured data, not a
- * sentence (#47). `check-run` is its one formatter; the data stays structured so
- * each reader can own its own words.
+ * sentence (#47). The check command's printer (`src/interfaces/cli/verdict.ts`)
+ * is its one formatter; the data stays structured so each reader can own its
+ * own words.
  */
 export type RunExplainedReason =
   | { kind: 'discovery-leak'; urls: string[] }
@@ -266,8 +267,8 @@ export function runReportRecordPresent(logText: string): boolean {
 // It lives here, in the pure layer, because two seams need the same answer: the
 // newest-log pick (`src/core/run-log-file.ts`) and the verdict's log-to-Run
 // identification (`assessRun`'s `logRunId`), plus the tests. A pattern repeated
-// in the filesystem reader could drift from this one and make the pick and
-// `check-run`'s verdict disagree about which file is a Run log.
+// in the filesystem reader could drift from this one and make the pick and the
+// check command's verdict disagree about which file is a Run log.
 const RUN_LOG_NAME = /^(?:save-wallpapers-|run-)(.+)\.jsonl$/
 
 /**
@@ -329,7 +330,7 @@ function leakAccountedFor(defects: RunDefects, siteAssetUrls: readonly string[])
 
 /**
  * The routine classes that were detected, as structured reasons. Data, not
- * prose: `check-run` is the formatter (`#47`).
+ * prose: the check command's printer is the formatter (`#47`).
  */
 function explainedDefects(
   defects: RunDefects,

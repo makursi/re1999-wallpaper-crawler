@@ -1,6 +1,6 @@
 // ── The product document, and the licence it points at (#121, #150) ─
 //
-// The program is run from the repository (`pnpm core:run`), so `README.md` is
+// The program is run from the repository (`pnpm wallpaper run`), so `README.md` is
 // the one document a reader acts on: it teaches the two commands, the one
 // configuration line, where the data lands, and where to ask. This file used to
 // live under `tests/scripts/` and guard a released zip — the release is gone
@@ -11,8 +11,8 @@
 //
 //   - the document is UTF-8 without a replacement character;
 //   - it names the one configuration line, and the file it goes in;
-//   - it teaches `pnpm core:run` and `pnpm check-run`, and both are scripts in
-//     the manifest a reader runs them from;
+//   - it teaches `pnpm wallpaper run` and `pnpm wallpaper check`, and `wallpaper`
+//     is the script in the manifest a reader runs them through;
 //   - it states the Node floor the manifest declares, and pnpm;
 //   - it names where the data lives — the images, the logs, the layout marker,
 //     and the optional `user.env`;
@@ -39,8 +39,8 @@ const STYLEGUIDE_FILE = path.join(REPO_ROOT, 'docs', 'readme-styleguide.md')
 /** The one configuration line the document must teach. */
 const BASE_ORIGIN_LINE = 'BASE_ORIGIN=https://re.bluepoch.com'
 
-/** The two commands the document teaches, as the manifest's script names. */
-const SCRIPTS_TAUGHT: readonly string[] = ['core:run', 'check-run']
+/** The one command and its two subcommands, as the manifest declares them. */
+const COMMANDS_TAUGHT: readonly string[] = ['wallpaper run', 'wallpaper check']
 
 /** The repository's issue tracker, the document's "where to ask" point. */
 const ISSUE_TRACKER = 'https://github.com/makursi/re1999-wallpaper-crawler/issues'
@@ -184,16 +184,16 @@ describe('the product document', () => {
     expect(text, 'README.md does not say the line goes in .env').toContain('.env')
   })
 
-  it('teaches the two commands, and both exist in the manifest', () => {
+  it('teaches the one command and both subcommands, and the manifest declares it', () => {
     // A command the document teaches but the manifest does not declare cannot
     // be run; the reverse is a command the document forgot to teach.
+    expect(
+      MANIFEST.scripts.get('wallpaper'),
+      'package.json declares no "wallpaper" script the README teaches',
+    ).toBeTypeOf('string')
     const text = readme()
-    for (const script of SCRIPTS_TAUGHT) {
-      expect(
-        MANIFEST.scripts.get(script),
-        `package.json declares no "${script}" script the README teaches`,
-      ).toBeTypeOf('string')
-      expect(text, `README.md does not teach \`pnpm ${script}\``).toContain(`pnpm ${script}`)
+    for (const command of COMMANDS_TAUGHT) {
+      expect(text, `README.md does not teach \`pnpm ${command}\``).toContain(`pnpm ${command}`)
     }
   })
 

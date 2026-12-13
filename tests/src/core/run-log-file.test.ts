@@ -1,8 +1,8 @@
 // ── The Run log directory, as the command reads it (B5) ─────────────
 //
-// The pick and the probe are the two facts `check-run` reads out of the Run log
+// The pick and the probe are the two facts the check command reads out of the Run log
 // directory; they are extracted into `src/core/run-log-file.ts` so the command's
-// reader cannot drift from the verified one. `check-run`'s own printed output
+// reader cannot drift from the verified one. The check command's own printed output
 // was diffed byte for byte by hand when the extraction landed, so what these pin
 // is the two decisions themselves: ordering by the name's runId across both
 // prefixes (never by mtime, never by the whole name), and a probe that counts a
@@ -98,7 +98,7 @@ describe('createFileProbe', () => {
     expect(probe('1014_empty.png')).toBe(false)
     expect(probe('missing.png')).toBe(false)
     // A directory is deliberately not asserted: the shared probe is
-    // `statSync(...).size > 0` (check-run's own expression, kept byte-identical
+    // `statSync(...).size > 0` (the check command's own expression, kept byte-identical
     // by the extraction), and an empty directory's size is 0 on NTFS but 4096
     // on ext4 — so this probe's answer there is platform-dependent, and pinning
     // either value would pin the filesystem rather than the code.

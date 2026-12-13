@@ -180,13 +180,21 @@ would be a seam with nothing on either side of it.
 
 `pnpm wallpaper run` and `pnpm wallpaper check` replace `pnpm core:run` and
 `pnpm check-run`. One command, two subcommands: the way to run the program does
-not depend on remembering which module a capability lives in. The two CLI entry
-files remain and keep their current names — `main.ts` and `check-run.ts`,
-because the runbook, an ADR and a skill name them — and each stays glue: it
-calls one application service and owns argv, printing and the exit code.
-`RunService` and `VerdictService` are the two use cases. A Run still writes the
-same Run log and a check still prints the same verdict and exits `0`/`1`; #160
-repoints the runbook's two command names in the same change that renames them.
+not depend on remembering which module a capability lives in. The mechanism is
+one package script and a thin dispatcher, `scripts/wallpaper.ts`: it reads the
+first word, awaits the entry it names, and refuses an invocation with no
+subcommand — printing the usage it accepts and exiting `1` — instead of
+treating a bare `pnpm wallpaper` as a Run. There is no CLI framework, no help
+table and no third entry.
+
+The two CLI entry files keep their current names — `main.ts` and `check-run.ts`,
+because the runbook, an ADR and a skill name them — and live in
+`src/interfaces/cli/`, the layer that owns printing and the process exit code.
+Each is glue: it starts the composition root, calls one application service
+(`RunService` or `VerdictService`) and prints what it returns, and it owns its
+exit code. A Run still writes the same Run log and a check still prints the same
+verdict and exits `0`/`1`; the runbook's two command names are updated in the
+same change that renames them.
 
 ## The clause this supersedes
 
