@@ -45,8 +45,8 @@ function reportLine(record: ParsedRunReport): string {
 }
 
 /**
- * A Run report record, as `src/core/main.ts` writes it — the JSONL line without
- * the pino envelope.
+ * A Run report record, as `src/application/services/run.service.ts` writes it —
+ * the JSONL line without the pino envelope.
  */
 function report(over: Partial<RunReport> = {}): RunReport {
   return {

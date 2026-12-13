@@ -23,10 +23,11 @@
 import process from 'node:process'
 
 import { dataRootOf, resolveAppRoot } from '../core/app-root.js'
-import type { DownloadFetch } from '../core/download/download.js'
 import type { GalleryState } from '../core/gallery/gallery-state.js'
+import { isWallpaperFile } from '../core/wallpaper-url.js'
 import type { LoadedConfig } from '../infrastructure/config/config.js'
 import { loadConfig } from '../infrastructure/config/config.js'
+import type { HttpClient } from '../infrastructure/http/http.js'
 import { createHttpClient } from '../infrastructure/http/http.js'
 import type { Logger } from '../infrastructure/logging/logger.js'
 import { createLogger } from '../infrastructure/logging/logger.js'
@@ -36,15 +37,22 @@ import {
   readGalleryState,
   writeGalleryState,
 } from '../infrastructure/storage/gallery-state-file.js'
+import { mirrorSizeBytes } from '../infrastructure/storage/mirror-size.js'
 
 /**
  * The storage mechanisms, in the shape a caller can be handed: the Gallery state
- * file's read and write. The data layout is a start-up step that returns its own
- * value, so it is not part of this object.
+ * file's read and write, and the Mirror's total size. The data layout is a
+ * start-up step that returns its own value, so it is not part of this object.
  */
 export interface Storage {
   readGalleryState: (file: string) => GalleryState | null
   writeGalleryState: (file: string, state: GalleryState) => void
+  /**
+   * The Mirror's total size in bytes, or `null` when there is no Mirror. Core's
+   * Wallpaper-file rule is bound to it here, so the entry can ask for the number
+   * without importing `core/` (`interfaces/` imports `application/` only).
+   */
+  mirrorSizeBytes: (imagesDir: string) => number | null
 }
 
 /** What both entries receive: the configuration read once, the storage and the layout. */
@@ -58,8 +66,8 @@ export interface Bootstrapped {
 /** Everything a Run's entry runs on. */
 export interface RunBootstrap extends Bootstrapped {
   logger: Logger
-  /** The HTTP client Download calls: undici's `fetch`, constructed once here. */
-  http: DownloadFetch
+  /** The HTTP client the Gallery request and Download call, constructed once here. */
+  http: HttpClient
 }
 
 // The types a caller receives, re-exported so an entry imports the composition
@@ -91,7 +99,11 @@ function readConfigurationAndLayout(): Bootstrapped {
 
   return {
     config,
-    storage: { readGalleryState, writeGalleryState },
+    storage: {
+      readGalleryState,
+      writeGalleryState,
+      mirrorSizeBytes: imagesDir => mirrorSizeBytes(imagesDir, isWallpaperFile),
+    },
     migrated: layout.ready.migrated,
   }
 }

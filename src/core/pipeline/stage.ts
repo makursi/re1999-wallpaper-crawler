@@ -41,8 +41,9 @@ export interface RunContext {
 
 /**
  * One step of a Run. A stage declares its input and its output as types, so one
- * stage cannot quietly depend on another's internals; `name` is its identity in
- * the Run's record and in a failure message, not a registry key.
+ * stage cannot quietly depend on another's internals. `name` is part of the
+ * recorded contract (ADR 0026), not a lookup key: `RunService` links the stages
+ * by value and nothing reads the name, because there is no registry.
  */
 export interface Stage<I, O> {
   name: string

@@ -18,8 +18,8 @@ const USAGE = `Usage: pnpm wallpaper <run|check>
   check  Read the newest Run log and print its verdict.`
 
 const COMMANDS = {
-  run: async () => (await import('../src/interfaces/cli/main.js')).finished,
-  check: async () => (await import('../src/interfaces/cli/check-run.js')).finished,
+  run: async () => (await import('../src/interfaces/cli/main.js')).main(),
+  check: async () => (await import('../src/interfaces/cli/check-run.js')).check(),
 }
 
 type Subcommand = keyof typeof COMMANDS

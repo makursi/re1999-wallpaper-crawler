@@ -17,12 +17,13 @@ src/                             — the program's source root (a layout, not a 
 │   └── cli/
 │       ├── main.ts              — the `run` command's glue: start the composition root → RunService → the terminal summary; owns the exit code (exercised by the end-to-end command test)
 │       ├── check-run.ts         — the `check` command's glue: start the composition root → VerdictService → the verdict printer; owns exit 0/1 (exercised by the end-to-end command test)
+│       ├── entry.ts             — what both entries share: the migration notice and the one failure path (a layout refusal as itself, anything else as `Fatal:`), so the two glue files cannot spell them differently (exercised by the end-to-end command test)
 │       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
 │       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
-│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands and the logger and HTTP client for a Run (exercised by the end-to-end command test)
+│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger and HTTP client for a Run (exercised by the end-to-end command test)
 │   └── services/
-│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; also `mirrorSizeBytes`, the summary's one Mirror fact (exercised by the end-to-end command test)
+│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report (exercised by the end-to-end command test)
 │       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
 ├── core/                        — the rules: no rule module reads a configuration, and none imports application/ or infrastructure/
 │   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
@@ -39,23 +40,24 @@ src/                             — the program's source root (a layout, not a 
 │   ├── gallery/
 │   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the file they live in is infrastructure/storage/gallery-state-file.ts (unit-tested)
 │   ├── report/
-│   │   ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
+│   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport (unit-tested)
 │   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
 │   └── source/
 │       └── re1999/
-│           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError (unit-tested)
+│           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError; the HTTP client is injected (unit-tested)
 │           └── gallery-schema.ts — the list payload's zod schema, parseGalleryList, and the short-page refusal; officialNamesOf and falsePositivesAmong (unit-tested)
 └── infrastructure/              — the mechanisms: http, config, logging and storage; imports no application/, and reaches core/ only through the allow-list (below)
     ├── config/
     │   ├── config-read.ts       — the configuration schema's one home: parseConfig (strict), readConfig (tolerant), readLayeredConfig (.env over defaults, data/user.env over the app layer), the data-relative defaults, the Gallery list URL, and the User-Agent default (parses nothing at import; unit-tested)
     │   └── config.ts            — the configuration, read once: loadConfig reads both layers in one call, refuses an unusable one with the schema's ZodError, and returns the values and paths a caller hands down (unit-tested)
     ├── http/
-    │   └── http.ts              — the program's HTTP client: undici's fetch, in the injected shape Download calls (exercised by the end-to-end command test)
+    │   └── http.ts              — the program's HTTP client: undici's fetch, the one place the implementation is named; the Gallery request and Download each take the smallest shape of it they use (exercised by the end-to-end command test)
     ├── logging/
     │   └── logger.ts            — pino: pretty console + synchronous JSONL Run log, with the level injected (ADR 0007) (unit-tested)
     └── storage/
         ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker, and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
-        └── gallery-state-file.ts — the Gallery state file's read and write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
+        ├── gallery-state-file.ts — the Gallery state file's read and write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
+        └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
 │   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
@@ -64,7 +66,6 @@ tests/                       — mirrors the sources it tests
 │   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the check it feeds, and the refusals (a usage error, a newer layout, an unusable configuration)
 │   ├── application/         — the use cases' tests
 │   │   └── services/
-│   │       ├── run.service.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
 │   │       └── verdict.service.test.ts — the newest-Run question answered from real logs, Gallery state and Mirror files
 │   ├── core/                — the rules' tests
 │   │   ├── app-root.test.ts
@@ -96,7 +97,8 @@ tests/                       — mirrors the sources it tests
 │       │   └── logger.test.ts
 │       └── storage/
 │           ├── data-layout.test.ts
-│           └── gallery-state-file.test.ts
+│           ├── gallery-state-file.test.ts
+│           └── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
 └── docs/                    — the tests whose subject is a committed document, not source
     ├── adr-index.test.ts    — every ADR in docs/adr/ has an index line, and every line names one (#109)
     ├── readme-styleguide.test.ts — the README style guide is committed and the steering file points at it (#125)
