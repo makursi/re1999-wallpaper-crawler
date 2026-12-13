@@ -7,7 +7,7 @@
 - [0005](0005-persist-gallery-total.md) `persist-gallery-total` — The Gallery total is persisted across Runs as the Mirror's monotone file count (superseded by 0006).
 - [0006](0006-gallery-list-is-the-source.md) `gallery-list-is-the-source` — The site's Gallery list is the source for the Gallery total, the new-entry delta and the Mirror check, not a file count.
 - [0007](0007-run-log-is-written-synchronously.md) `run-log-is-written-synchronously` — The Run log is written synchronously on the main thread, so no worker can stop and leave a Run without its `run_report`.
-- [0008](0008-console-is-the-human-entry.md) `console-is-the-human-entry` — The Console is the human entry point, and the CLI entries keep their own names, files and exit codes rather than a dispatcher.
+- [0008](0008-console-is-the-human-entry.md) `console-is-the-human-entry` — The Console is the human entry point, and the CLI entries keep their own names, files and exit codes rather than a dispatcher (the dispatcher clause superseded by 0026).
 - [0009](0009-a-run-is-its-run-log.md) `a-run-is-its-run-log` — A Run's truth is its Run log, not a process handle: one Run at a time, a whole-tree stop, and an Orphaned Run as a state.
 - [0010](0010-thumbnails-live-outside-the-mirror.md) `thumbnails-live-outside-the-mirror` — Thumbnails are generated on demand into a cache outside the Mirror, so viewing the page never changes the Mirror gap.
 - [0011](0011-first-build-artifact.md) `first-build-artifact` — The Console's page is the repository's first build artifact, built by its start command, git-ignored and scoped to the Console.
@@ -25,3 +25,4 @@
 - [0023](0023-the-release-body-is-one-fixed-template.md) `the-release-body-is-one-fixed-template` — The Release body is the changelog's section in one fixed seven-section template, refused before a tag builds anything when it breaks the shape.
 - [0024](0024-the-release-is-a-flat-install-folder.md) `the-release-is-a-flat-install-folder` — The release is a flat install folder whose root is the program root — `npm install` once, `npm start`, data in its `data\` child — and an update is a new folder with a hand-moved `data\`.
 - [0025](0025-the-crawler-is-the-program.md) `the-crawler-is-the-program` — The crawler is the program: one entry run by `tsx`, with no Console, no page, no build, no package and no release, while the data directory and the Run's contract stay as they were.
+- [0026](0026-the-crawler-is-a-layered-modular-monolith.md) `the-crawler-is-a-layered-modular-monolith` — The crawler is a layered modular monolith under `src/`: four layers whose one-way import graph a test enforces, the pipeline stage as the extension axis, `src/` as a layout rather than a layer, and one `wallpaper` command with two subcommands.

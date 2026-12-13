@@ -6,8 +6,9 @@ Wallpaper scraper for [Bluepoch](https://re.bluepoch.com). A Run asks the site's
 own Gallery list for every Wallpaper URL in one unauthenticated request, then
 downloads them in parallel into the data directory. There is no browser in the
 pipeline: no Chrome, no `@playwright/cli`, no session (ADR 0018). The program is
-the repository: `pnpm core:run` runs a Run and `pnpm check-run` reads what it
-left behind. There is no build, no release, no packaged install and no page.
+the repository: `pnpm wallpaper run` runs a Run and `pnpm wallpaper check` reads
+what it left behind. There is no build, no release, no packaged install and no
+page.
 
 ## Prerequisites
 
@@ -22,8 +23,8 @@ and leave the worktree alone.
 
 A source Run needs one line in `.env` — `BASE_ORIGIN=https://re.bluepoch.com` —
 and a missing or unusable configuration fails before the Run starts:
-`core/config.ts` parses the two layers at import. `data/user.env` may override
-the line locally.
+`src/application/bootstrap.ts` reads the two layers once, and refuses before
+anything is written. `data/user.env` may override the line locally.
 
 Before editing `README.md`, read `docs/readme-styleguide.md`: it is the standard
 the change is held to.
@@ -32,8 +33,8 @@ the change is held to.
 
 | Task | Command |
 |------|---------|
-| Scrape wallpapers | `pnpm core:run` (`tsx core/main.ts`) |
-| Check the newest Run | `pnpm check-run` (`tsx core/check-run.ts`) |
+| Scrape wallpapers | `pnpm wallpaper run` (`tsx scripts/wallpaper.ts run`) |
+| Check the newest Run | `pnpm wallpaper check` (`tsx scripts/wallpaper.ts check`) |
 | Tests | `pnpm test` (`vitest run`) |
 | Typecheck | `pnpm typecheck` (`tsc --noEmit`) |
 | Lint | `pnpm lint` (`oxlint --type-aware .`) |
@@ -112,7 +113,7 @@ writing its decision tree to one note. See `docs/agents/design-notes.md`.
 trigger, decision (including rejected approaches), verification numbers, and
 lessons. Scan it before modifying discovery/download internals or re-proposing
 any approach listed there as rejected; it keeps prior dead ends from being
-re-walked. It does not repeat current facts — those live above, in `core/` and
+re-walked. It does not repeat current facts — those live above, in `src/core/` and
 in `CONTEXT.md`; `docs/adr/` and the older entries are **dated** decisions,
 quoting the paths of their day, and are deliberately not re-pointed when the
 tree moves.
@@ -152,15 +153,19 @@ retries once with the full browser headers (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
 `Sec-Fetch-Site`, `Accept`, `Accept-Language`). No session cookie is sent — the
 CDN answers anonymously, so the retry is the CDN's header policy, not auth.
 
-### The report's shape is a contract, even when a field stops varying
+### The report's shape is the reader's contract, not the writer's
 
-#76 re-pointed the report's capture fields at the list without dropping a key.
-`discovery.coverage` is `1` or `null`, `siteAssets` and `discoveryLeak` are
-always empty, and `siteAssetFalsePositive` is `{count: 0, urls: []}` whenever the
-list was read — **not** `null`, because the run-log reader ties that `null` to
-the Mirror gap's and would refuse every new report. A new report key is declared
-in `core/report/report.ts` and read back in `core/report/run-log.ts`; a key only
-the writer knows is a field the verdict cannot see.
+#161 stopped the writer emitting every key that could not carry a value: the four
+always-zero Discovery counters, `discovery.coverage`, `siteAssets` and
+`defects.discoveryLeak` are gone from `RunReport`. The reader still accepts a log
+written before it — it keeps the retired keys an old log carries, and an absent
+one reads as empty ("nothing leaked", "nothing dropped"), never as "not checked"
+— because an old Run log must still produce a verdict. `siteAssetFalsePositive`
+is still written, as `{count: 0, urls: []}` whenever the list was read — **not**
+`null`, because the run-log reader ties that `null` to the Mirror gap's and would
+refuse every new report. A new report key is declared in
+`src/core/report/report.ts` and read back in `src/core/report/run-log.ts`; a key
+only the writer knows is a field the verdict cannot see.
 
 ### pnpm 12 refuses just-published versions
 
@@ -197,9 +202,9 @@ here: this file keeps what a first command needs.
   source of truth and not a second statement here; `.editorconfig` states the
   editor defaults for the files oxfmt does not reach.
 - TypeScript strict mode, ESM module system, run via `tsx` at run time
-  (ADR 0003): `pnpm core:run` executes `core/main.ts`, and nothing bundles or
-  transpiles ahead of it.
-- A CLI entry is glue: `core/main.ts` and `core/check-run.ts` own the process's
-  filesystem reads and its exit code, and the logic that can be wrong lives in a
-  pure module with a test beside it. Keep the split — the verdict is
-  `core/report/run-log.ts`, not the CLI.
+  (ADR 0003): `pnpm wallpaper run` dispatches `src/interfaces/cli/main.ts`, and
+  nothing bundles or transpiles ahead of it.
+- A CLI entry is glue: `src/interfaces/cli/main.ts` and
+  `src/interfaces/cli/check-run.ts` own the process's printing and its exit
+  code, and the logic that can be wrong lives in a module with a test beside it.
+  Keep the split — the verdict is `src/core/report/run-log.ts`, not the CLI.

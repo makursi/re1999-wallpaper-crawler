@@ -3,7 +3,8 @@ node_modules/
 # It is the user's, not the program's, so it never enters git.
 data/
 # The pre-#80 locations, still ignored so an un-migrated checkout stays clean.
-# The first start moves them into data/ by rename (core/data-layout.ts).
+# The first start moves them into data/ by rename
+# (src/infrastructure/storage/data-layout.ts).
 images/
 logs/
 .playwright/

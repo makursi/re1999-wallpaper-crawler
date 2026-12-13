@@ -39,7 +39,7 @@ answer a denial with a "retry another way", which the harness rules forbid
 outright (the 2026-10-18 session lost five calls to exactly that): another
 launcher cannot avoid the pipes, because it is the pipeline's *own* children
 that need them; `node node_modules/tsx/dist/cli.mjs` is the same tsx; and
-`node core/main.ts` under Node's native type stripping dies at module
+`node src/interfaces/cli/main.ts` under Node's native type stripping dies at module
 resolution, because the source imports siblings with `.js` specifiers Node does
 not rewrite to `.ts` — which is why ESM with tsx stands (ADR 0003). The
 measurements are in HISTORY.md.
@@ -47,15 +47,16 @@ measurements are in HISTORY.md.
 _Done when `.env` is known to validate, and the sandbox-access request for the
 Run's first call is ready to send._
 
-**Run — one command, launched as a background job.** `pnpm core:run`
-(tsx runs `core/main.ts`). It is the one command that starts a Run, for a user as
+**Run — one command, launched as a background job.** `pnpm wallpaper run`
+(tsx runs `scripts/wallpaper.ts run`, which starts
+`src/interfaces/cli/main.ts`). It is the one command that starts a Run, for a user as
 much as for a session. One request to the gallery list (about a second) and the
 download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
 background job has no terminal to watch. The Run has no browser child to outlive
 it, so the wrapper exits with the Run.
 
 The proof is the state, never the process exit code. Three things say the Run
-finished and are checked by one command, **`pnpm check-run`** (exit 0 for
+finished and are checked by one command, **`pnpm wallpaper check`** (exit 0 for
 `clean`/`explained`, 1 for `defect`): the Run log carries a `run_report`, the
 Gallery state carries that report's `runId`, and the report's claimed new files
 are on disk. A Run log that stops before its `run_report` is a defect in the
@@ -64,27 +65,28 @@ the missing-report trap below says, which separates "finished, log lost" from
 "never got there".
 
 _Done when a `run_report` is in the Run log, the Gallery state carries the same
-`runId`, and the claimed new files are on disk — `pnpm check-run` answers all
+`runId`, and the claimed new files are on disk — `pnpm wallpaper check` answers all
 three, and the process exit code is not the proof either way._
 
 **Verify — the Run report.** One command reads the newest Run log and prints the
-Run's verdict, `pnpm check-run`, passing the report's defect block through
+Run's verdict, `pnpm wallpaper check`, passing the report's defect block through
 verbatim and separating the routine classes from the rest:
 
 - `clean` (exit 0) — no defect at all.
 - `explained` (exit 0) — only a `discoveryLeak` whose leaked URLs are **all**
-  also in the report's `siteAssets.urls` (the subset rule; only older logs can
-  produce one, since #76 records an empty leak), or only extra files on the
-  Mirror (`mirrorGap.extra`, the routine retired-art case). They are still
-  printed and named, so the decision gets recorded; the verdict only keeps them
-  from reading as failures.
+  also in the report's `siteAssets.urls` (the subset rule; only a log written
+  before #161 still carries both keys, and its leak is empty because #76 had
+  stopped producing one), or only extra files on the Mirror (`mirrorGap.extra`,
+  the routine retired-art case). They are still printed and named, so the
+  decision gets recorded; the verdict only keeps them from reading as failures.
 - `defect` (exit 1) — anything else, including a missing `run_report`, a Gallery
   state whose `runId` does not match (or an unreadable one), a claimed new file
   the check rejects, and every not-checked reading.
 
 Gate on the exit code when you only need the verdict; read the output when you
-need the numbers. It is `tsx core/check-run.ts` underneath, so it needs the same
-sandbox access as the Run. When the output is not enough, read the log by hand:
+need the numbers. It is the one command's `check` subcommand
+(`tsx scripts/wallpaper.ts check`), so it needs the same sandbox access as the
+Run. When the output is not enough, read the log by hand:
 each Run writes one JSONL file in `data/logs/` (`run-<runId>.jsonl`; Runs from before
 the rename wrote `save-wallpapers-<runId>.jsonl`, and both count as a Run log);
 read the newest. Grep `"type":"run_report"` — one structured record with all
@@ -98,11 +100,14 @@ crawl (#76) and are context, never a verdict input.
 Judge the report block by block:
 
 - **Discovery**: `discovery.converged` is now "the gallery list answered", and
-  `discovery.coverage` is `1` whenever it did — the URL set *is* the list, so the
-  old 18–45% screening number is retired (ADR 0018). `combinedCount` equals the
-  list's entry count (shown next to `gallery.officialTotal`);
-  `stableRounds`, `totalIdleSec`, `domCount` and `thumbnailsClicked` are `0` by
-  construction. `coverage: null` means the list was not read, which also sets
+  `combinedCount` equals the list's entry count (shown next to
+  `gallery.officialTotal`); `networkCount` is the deduplicated URL count and
+  `discoveryDurationMs` the list request's time. A log written before #161 also
+  carries `coverage` (`1` whenever the list was read — the URL set *is* the
+  list, so the old 18–45% screening number is retired, ADR 0018) and the four
+  zero counters (`stableRounds`, `totalIdleSec`, `domCount`,
+  `thumbnailsClicked`); the current writer emits neither. A `coverage: null` in
+  an old log means the list was not read, which also sets
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
   `download.rescueRate` = 403s rescued by retry, `download.failed`,
@@ -122,18 +127,21 @@ Judge the report block by block:
     (`count`/`files`: Wallpapers we do not have) and `extraOnDisk`
     (`count`/`files`: files the list does not contain). Both 0 means the copy
     matches; `null` means it could not be checked.
-- **Site assets**: `siteAssets.count` / `siteAssets.urls` — always `{0, []}`
-  since #76, because nothing captures a URL to filter. `download.total` is
-  therefore the list's count, and `defects.siteAssetFalsePositive` is the vacuous
-  `{count: 0, urls: []}` whenever the list was read (`null` when it was not).
-  `defects.discoveryLeak` is likewise always empty; a non-empty one in an old log
-  predates #76.
-- **Defects**, auto-detected in `defects`, one class each: `discoveryLeak`,
-  `nonConverged`, `emptyResult`, `persistentFailures`, `emptyFiles`,
-  `siteAssetFalsePositive`, `gallerySourceUnavailable`, `mirrorGap`. Reading
-  them: `nonConverged` / `emptyResult` now mean the gallery list did not answer —
-  read whether `gallerySourceUnavailable` is set, then check the endpoint by
-  hand. `persistentFailures` / `emptyFiles` are Download-side, and a
+- **Site assets**: `siteAssets` left the report in #161, so a new report has no
+  such key; only a log written before it carries `siteAssets.count` /
+  `siteAssets.urls`, always `{0, []}` since #76 because nothing captures a URL to
+  filter. `download.total` is therefore the list's count, and
+  `defects.siteAssetFalsePositive` is the vacuous `{count: 0, urls: []}` whenever
+  the list was read (`null` when it was not). `defects.discoveryLeak` went with
+  `siteAssets`: an old log's is always empty, because #76 had stopped producing
+  one.
+- **Defects**, auto-detected in `defects`, one class each: `nonConverged`,
+  `emptyResult`, `persistentFailures`, `emptyFiles`, `siteAssetFalsePositive`,
+  `gallerySourceUnavailable`, `mirrorGap` — plus `discoveryLeak`, which only a
+  log written before #161 carries. Reading them: `nonConverged` / `emptyResult`
+  now mean the gallery list did not answer — read whether
+  `gallerySourceUnavailable` is set, then check the endpoint by hand.
+  `persistentFailures` / `emptyFiles` are Download-side, and a
   `download.statusHistogram` full of 403s points at the CDN's header policy (the
   403 retry), not at a session: no Cookie header is sent any more.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
@@ -204,7 +212,8 @@ second copy either: they are above, in **Verify**.
   0005 persisted gallery total (superseded), 0006 the gallery list is the
   source, 0007 the Run log is written synchronously, 0009 a Run is its Run log,
   0018 Discovery is the gallery list, not a browser crawl, 0025 the crawler is
-  the program — no Console, no build, no release.
+  the program — no Console, no build, no release, 0026 the layered modular
+  monolith and the one `wallpaper` command.
 
 ## Invoking
 

@@ -1,0 +1,476 @@
+// ── The wallpaper command, driven end to end against a stub origin (#143, #160) ──
+//
+// The command is the whole program — `pnpm wallpaper run` asks the Gallery list,
+// downloads its Wallpapers, writes the Run log and ends it with the report;
+// `pnpm wallpaper check` prints the newest Run's verdict — and nothing else in
+// the suite starts it. This test starts `scripts/wallpaper.ts` as a real child
+// process, through the `tsx` already in `node_modules`, with both injected roots
+// pointed at a temporary directory and `BASE_ORIGIN` pointed at a stub HTTP
+// server this test owns. No `.env` exists, no socket outside the loopback stub
+// is reachable, and the pipeline's own modules are not mocked: the only thing
+// faked is the site.
+//
+// What it pins is the seam the restructure must not lose: the command's exit
+// code — 0 for a Run off the stub, 1 for a configuration or a data layout the
+// program refuses — a Run log that carries the `run_report` and closes its Run
+// events with it, and every Wallpaper the list named on disk in the Mirror. It
+// also pins the two things the one command adds: `check` still answers from the
+// Run log the Run wrote, and a bare `pnpm wallpaper` is refused instead of
+// starting a Run.
+
+import { Buffer } from 'node:buffer'
+import type { ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as http from 'node:http'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import process from 'node:process'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { parseRunReport } from '../../../../src/core/report/run-log.js'
+import { newestRunLogPath } from '../../../../src/core/run-log-file.js'
+import { wallpaperNameOf } from '../../../../src/core/wallpaper-url.js'
+import { GALLERY_LIST_PATH } from '../../../../src/infrastructure/config/config-read.js'
+import { DATA_LAYOUT_VERSION } from '../../../../src/infrastructure/storage/data-layout.js'
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..')
+/** The one command: `pnpm wallpaper <run|check>` runs this script with the subcommand. */
+const WALLPAPER_COMMAND = path.join(REPO_ROOT, 'scripts', 'wallpaper.ts')
+/** A committed Run log the check command can read back, with its Run's report. */
+const FIXTURE_LOG = path.join(
+  REPO_ROOT,
+  'tests',
+  'src',
+  'core',
+  'report',
+  'fixtures',
+  'new-run-log.jsonl',
+)
+/** The fixture's Run: its file name and the Gallery state that names it. */
+const FIXTURE_RUN_ID = '2026-10-21T09-00-00'
+
+/**
+ * The configuration keys a child must not inherit from the machine running the
+ * suite: every one of them would outrank the values this test injects.
+ */
+const CONFIG_KEYS = [
+  'BASE_ORIGIN',
+  'IMAGES_DIR',
+  'LOG_DIR',
+  'BATCH_SIZE',
+  'USER_AGENT',
+  'LOG_LEVEL',
+]
+
+/** Two Wallpapers, with the bytes the Mirror must hold after the Run. */
+const WALLPAPERS = [
+  { id: 1001, path: '/20261213/1001_crimson.jpg', bytes: 'wallpaper-one' },
+  { id: 1002, path: '/20261213/1002_seraph.png', bytes: 'wallpaper-two' },
+] as const
+
+/** A hung command is killed below the test's own limit, so its output is reported. */
+const RUN_TIMEOUT_MS = 60_000
+
+/** The roots and stub servers every case cleans up, even when it threw midway. */
+const roots: string[] = []
+const servers: http.Server[] = []
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    await new Promise<void>(resolve => {
+      server.close(() => resolve())
+      // A killed child can leave a keep-alive socket; the close callback must
+      // not wait on it.
+      server.closeAllConnections()
+    })
+  }
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+})
+
+/** Everything the stub was asked for, as `METHOD path`, in arrival order. */
+interface Stub {
+  origin: string
+  requests: string[]
+}
+
+/**
+ * The site, faked. It answers the Gallery list with the exact payload shape
+ * `src/core/source/re1999/gallery-schema.ts` validates (a wrong shape is refused, not
+ * tolerated), and answers each Wallpaper URL with the bytes the Mirror must
+ * later hold. It binds an ephemeral port on loopback only.
+ */
+function startStub(): Promise<Stub> {
+  const requests: string[] = []
+  const server = http.createServer((request, response) => {
+    requests.push(`${request.method ?? ''} ${request.url ?? ''}`)
+
+    if (request.method === 'POST' && request.url === GALLERY_LIST_PATH) {
+      // One request carries the whole gallery, in the site's own shape.
+      request.resume()
+      const origin = `http://${request.headers.host ?? '127.0.0.1'}`
+      const pageData = WALLPAPERS.map(wallpaper => ({
+        id: wallpaper.id,
+        // The real payload carries it; the schema deliberately ignores it.
+        title: null,
+        pictureUrl: `${origin}${wallpaper.path}`,
+      }))
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ code: 200, data: { total: pageData.length, pageData } }))
+      return
+    }
+
+    const wallpaper = WALLPAPERS.find(entry => entry.path === request.url)
+    if (request.method === 'GET' && wallpaper !== undefined) {
+      const body = Buffer.from(wallpaper.bytes)
+      response.writeHead(200, {
+        'content-type': wallpaper.path.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        'content-length': body.byteLength,
+      })
+      response.end(body)
+      return
+    }
+
+    response.writeHead(404, { 'content-type': 'text/plain' })
+    response.end('not found')
+  })
+
+  servers.push(server)
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      if (address === null || typeof address === 'string') {
+        reject(new Error('the stub server has no TCP address'))
+        return
+      }
+      resolve({ origin: `http://127.0.0.1:${address.port}`, requests })
+    })
+  })
+}
+
+/** The child's environment: this machine's, minus everything that would win. */
+function childEnvironment(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('RE1999_')) delete env[key]
+  }
+  for (const key of CONFIG_KEYS) delete env[key]
+  return { ...env, ...overrides }
+}
+
+interface CommandOutcome {
+  /** The command's exit code; `null` when a signal ended it before it exited. */
+  code: number | null
+  /** Everything the child printed, for a failure's explanation. */
+  output: string
+}
+
+/**
+ * Start the real command and wait for it to close. The child writes its stdout
+ * and stderr into `outputFile` rather than a pipe: the test keeps the output for
+ * a failure message without making the spawn depend on piped stdio.
+ */
+function runCommand(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  outputFile: string,
+): Promise<CommandOutcome> {
+  const fd = fs.openSync(outputFile, 'w')
+  let child: ChildProcess
+  try {
+    child = spawn(process.execPath, ['--import', 'tsx', WALLPAPER_COMMAND, ...args], {
+      cwd: REPO_ROOT,
+      env,
+      stdio: ['ignore', fd, fd],
+      windowsHide: true,
+    })
+  } finally {
+    fs.closeSync(fd)
+  }
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(
+        new Error(
+          `the wallpaper command did not exit within ${RUN_TIMEOUT_MS} ms\n${fs.readFileSync(outputFile, 'utf8')}`,
+        ),
+      )
+    }, RUN_TIMEOUT_MS)
+    child.once('error', error => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.once('close', code => {
+      clearTimeout(timer)
+      resolve({ code, output: fs.readFileSync(outputFile, 'utf8') })
+    })
+  })
+}
+
+/** A temporary installation: an empty application root and a data root of its own. */
+function installation(prefix: string): { appRoot: string; dataRoot: string; install: string } {
+  const install = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  roots.push(install)
+  // An empty application root, so there is no `.env` to read.
+  const appRoot = path.join(install, 'app')
+  const dataRoot = path.join(install, 'data')
+  fs.mkdirSync(appRoot)
+  return { appRoot, dataRoot, install }
+}
+
+/** Whether a parsed value is a JSON object rather than a primitive or an array. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The JSONL Run log, one JSON object per line. */
+function readJsonLines(file: string): Record<string, unknown>[] {
+  return fs
+    .readFileSync(file, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map(line => {
+      const parsed: unknown = JSON.parse(line)
+      if (!isRecord(parsed)) throw new Error(`a Run log line is not a JSON object: ${line}`)
+      return parsed
+    })
+}
+
+describe('the wallpaper command as a real process', () => {
+  it('downloads the listed Wallpapers and records run_report as its last Run event', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-')
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // The composition root reads the configuration once, so the child's
+        // environment is where the origin comes from: this worktree has no
+        // `.env`.
+        BASE_ORIGIN: stub.origin,
+        // Info is the level the report is logged at; the schema default (debug)
+        // would also do, but a developer's own level must not decide the test.
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The process's own verdict; a non-zero exit carries the child's own
+    //    output into the failure, so the test never just says "expected 1".
+    if (outcome.code !== 0) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    // 2. The Run log carries the report, readable by the production reader, and
+    //    it says the Run read the list and saved every entry it named.
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const logText = fs.readFileSync(logFile, 'utf8')
+    const report = parseRunReport(logText)
+    if (report === null) throw new Error(`the Run log carries no readable run_report\n${logText}`)
+    expect(report.download).toMatchObject({
+      total: WALLPAPERS.length,
+      ok: WALLPAPERS.length,
+      failed: 0,
+    })
+    expect(report.gallery).toMatchObject({ officialTotal: WALLPAPERS.length })
+    expect(report.defects).toMatchObject({
+      emptyResult: false,
+      gallerySourceUnavailable: false,
+      mirrorGap: { missing: 0, extra: 0 },
+    })
+
+    // The report is the Run's closing Run event: RunService writes it from its
+    // report stage's last step, and only the terminal summary — untracked console
+    // lines, not Run events — follows it into the same JSONL stream. The reader
+    // says the report is not assumed to be the last line, so ordering is pinned
+    // where it is meaningful: no Run event follows the report.
+    const runEvents = readJsonLines(logFile).filter(record => typeof record.type === 'string')
+    expect(runEvents.at(-1)).toMatchObject({ type: 'run_report' })
+
+    // 3. The Wallpapers the list named are in the Mirror, with the stub's bytes.
+    const imagesDir = path.join(dataRoot, 'images')
+    for (const wallpaper of WALLPAPERS) {
+      const name = wallpaperNameOf(wallpaper.path)
+      expect(fs.existsSync(path.join(imagesDir, name)), `${name} must be in the Mirror`).toBe(true)
+      expect(fs.readFileSync(path.join(imagesDir, name), 'utf8')).toBe(wallpaper.bytes)
+    }
+
+    // The stub really served the list and every Wallpaper: the files above are
+    // the ones this test's server answered, not anything the Run invented.
+    expect(stub.requests).toContain(`POST ${GALLERY_LIST_PATH}`)
+    for (const wallpaper of WALLPAPERS) {
+      expect(stub.requests).toContain(`GET ${wallpaper.path}`)
+    }
+
+    // 4. The same command's `check` subcommand answers "clean" from that log.
+    //    The Run's state names its run, every claimed new file is on disk (there
+    //    are none on a first Run), and the stub run left no defect.
+    const check = await runCommand(
+      ['check'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'check-output.log'),
+    )
+    if (check.code !== 0) {
+      throw new Error(`the check subcommand exited ${check.code}, not 0\n${check.output}`)
+    }
+    expect(check.output).toContain('Verdict : clean')
+    expect(check.output).toContain(`Run id : ${report.runId}`)
+  }, 120_000)
+
+  it('refuses a newer data layout with a Chinese refusal and a non-zero exit', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-refusal-')
+    // A layout one version ahead of this program: the data belongs to a newer
+    // program, so the Run must refuse rather than guess at it.
+    const marker = path.join(dataRoot, 'layout.json')
+    const markerText = `${JSON.stringify({ version: DATA_LAYOUT_VERSION + 1 })}\n`
+    fs.mkdirSync(dataRoot, { recursive: true })
+    fs.writeFileSync(marker, markerText, 'utf8')
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // The configuration is parsed before the layout is checked, so the
+        // child still needs a usable origin — but the refusal must arrive
+        // before any request reaches the stub.
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The process refuses. The deleted boot smoke used to prove that a
+    //    layout this program cannot read stops it; a Run that cannot read its
+    //    data must not exit 0.
+    if (outcome.code !== 1) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 1\n${outcome.output}`)
+    }
+
+    // 2. The refusal is the program's Chinese explanation, naming the marker
+    //    and both versions — not an unrelated crash that also exits 1.
+    expect(outcome.output).toContain('数据目录的布局版本是')
+    expect(outcome.output).toContain(`高于本程序支持的版本 ${DATA_LAYOUT_VERSION}`)
+    expect(outcome.output).toContain(marker)
+
+    // 3. The refusal was a read: the marker is byte-identical, and no log or
+    //    Mirror was written, because nothing reached the stub.
+    expect(fs.readFileSync(marker, 'utf8')).toBe(markerText)
+    expect(fs.existsSync(path.join(dataRoot, 'logs'))).toBe(false)
+    expect(fs.existsSync(path.join(dataRoot, 'images'))).toBe(false)
+    expect(stub.requests).toEqual([])
+  }, 120_000)
+
+  it('refuses an unusable configuration before writing anything', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-config-refusal-')
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // No BASE_ORIGIN, and no `.env` in the empty app root: the schema
+        // cannot build a configuration.
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The Run refuses with the schema's own error, before a single write.
+    if (outcome.code !== 1) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 1\n${outcome.output}`)
+    }
+    expect(outcome.output).toContain('ZodError')
+    expect(outcome.output).toContain('BASE_ORIGIN')
+
+    // 2. Nothing was created: no version marker, no log directory, no Mirror,
+    //    and the site was never asked anything.
+    expect(fs.existsSync(path.join(dataRoot, 'layout.json'))).toBe(false)
+    expect(fs.existsSync(path.join(dataRoot, 'logs'))).toBe(false)
+    expect(fs.existsSync(path.join(dataRoot, 'images'))).toBe(false)
+    expect(stub.requests).toEqual([])
+  }, 120_000)
+
+  it('refuses a bare invocation instead of starting a Run', async () => {
+    const { appRoot, dataRoot, install } = installation('wallpaper-usage-')
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      [],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. A missing subcommand is a usage error: exit 1, and the command says
+    //    both words it accepts.
+    if (outcome.code !== 1) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 1\n${outcome.output}`)
+    }
+    expect(outcome.output).toContain('Usage: pnpm wallpaper <run|check>')
+    expect(outcome.output).toContain('run')
+    expect(outcome.output).toContain('check')
+
+    // 2. Nothing ran: no data directory was created and the site was never
+    //    asked anything, because the refusal is the dispatcher's own.
+    expect(fs.existsSync(dataRoot)).toBe(false)
+    expect(stub.requests).toEqual([])
+  }, 120_000)
+
+  it('answers the check subcommand from the newest Run log it finds', async () => {
+    const { appRoot, dataRoot, install } = installation('wallpaper-check-')
+    const imagesDir = path.join(dataRoot, 'images')
+    const logsDir = path.join(dataRoot, 'logs')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    fs.mkdirSync(logsDir, { recursive: true })
+    // A Run the command did not just perform: the committed fixture log, the
+    // Gallery state that names its Run and the claimed new file on disk.
+    fs.copyFileSync(FIXTURE_LOG, path.join(logsDir, `run-${FIXTURE_RUN_ID}.jsonl`))
+    fs.writeFileSync(path.join(imagesDir, '1012.jpg'), 'wallpaper')
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: [1011, 1012],
+        updatedAt: '2026-10-21T09:00:02.500Z',
+        runId: FIXTURE_RUN_ID,
+      })}\n`,
+    )
+
+    const outcome = await runCommand(
+      ['check'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // The check reads no site, but the schema still wants an origin.
+        BASE_ORIGIN: 'http://127.0.0.1:1',
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    if (outcome.code !== 0) {
+      throw new Error(`the check subcommand exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+    expect(outcome.output).toContain(`Run id : ${FIXTURE_RUN_ID}`)
+    expect(outcome.output).toContain('Verdict : clean')
+    expect(outcome.output).toContain('Run report : present')
+  }, 120_000)
+})

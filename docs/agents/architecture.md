@@ -1,55 +1,104 @@
 # The annotated architecture
 
-The annotated tree of this repository: `core/` the crawler, `tests/` the tests
-that mirror it, and `docs/` and `scripts/` beside them. Each module gets one line
-— what it owns, and whether it is unit-tested — so this is the authority the
-standards review cites for module ownership: open it before moving a module, or
-before deciding which file owns a rule. The steering file (`AGENTS.md`) keeps the
-orientation and the pointer to this document. Its lines are kept current as the
-modules and tests change.
+The annotated tree of this repository: `src/` the program's source root, whose
+four children are the layers — `interfaces/` (argv, printing and the exit code),
+`application/` (the use cases and the composition root), `core/` (the rules) and
+`infrastructure/` (the mechanisms); `tests/` the tests that mirror it; and
+`docs/` and `scripts/` beside them. Each module gets one line — what it owns, and
+whether it is unit-tested — so this is the authority the standards review cites
+for module ownership: open it before moving a module, or before deciding which
+file owns a rule. The steering file (`AGENTS.md`) keeps the orientation and the
+pointer to this document. Its lines are kept current as the modules and tests
+change.
 
 ```
-core/                        — the crawler
-├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
-├── config.ts                — the pipeline's eager configuration: reads the two layers at import (an unusable pair fails a Run before it starts) and exports the constants the pipeline imports
-├── config-read.ts           — the configuration schema's one home: parseConfig (strict), readConfig (tolerant), readLayeredConfig (.env over defaults, data/user.env over the app layer), the data-relative defaults, the Gallery list URL, and the User-Agent default (no eager parse; re-exported by config.ts) (unit-tested)
-├── data-layout.ts           — the arrangement inside the data directory: images/, logs/, the layout.json version marker, and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
-├── logger.ts                — pino: pretty console + synchronous JSONL Run log (ADR 0007)
-├── main.ts                  — orchestration: ask the gallery list → download its URLs → check the list → report
-├── check-run.ts             — the verdict CLI: newest Run log + Gallery state + file probe → print, exit 0/1
-├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
-├── run-log-file.ts          — the newest Run log's name and the file probe, the verdict's filesystem input (unit-tested)
-├── discovery/
-│   └── discovery.ts         — Discovery: turns the Gallery list into the Run's URL set and the report's counters/capture audit (the list request itself stays in gallery-source.ts; unit-tested)
-├── download/
-│   └── download.ts          — parallel batch downloads via undici (injected client and site inputs), no session, 403 retry (unit-tested)
-├── gallery/
-│   ├── gallery-source.ts    — the site's gallery list endpoint: fetch + validate (unit-tested)
-│   └── gallery-state.ts     — cross-run id set + mirror check, writes <data>/images/.gallery-state.json (unit-tested)
-└── report/
-    ├── report.ts            — pure analysis: detectLeaks, classifyOutcomes, buildRunReport (unit-tested)
-    └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict (unit-tested)
-tests/                       — mirrors the sources it tests
-├── core/                    — the crawler's tests
-│   ├── app-root.test.ts
-│   ├── config-read.test.ts
-│   ├── data-cycle-survival.test.ts
-│   ├── data-layout.test.ts
-│   ├── logger.test.ts
-│   ├── run-entry-end-to-end.test.ts
-│   ├── run-log-file.test.ts
-│   ├── wallpaper-url.test.ts
+src/                             — the program's source root (a layout, not a layer — ADR 0026)
+├── interfaces/                  — argv, printing and the process exit code; imports application/ only
+│   └── cli/
+│       ├── main.ts              — the `run` command's glue: start the composition root → RunService → the terminal summary; owns the exit code (exercised by the end-to-end command test)
+│       ├── check-run.ts         — the `check` command's glue: start the composition root → VerdictService → the verdict printer; owns exit 0/1 (exercised by the end-to-end command test)
+│       ├── entry.ts             — what both entries share: the migration notice and the one failure path (a layout refusal as itself, anything else as `Fatal:`), so the two glue files cannot spell them differently (exercised by the end-to-end command test)
+│       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
+│       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
+├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
+│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger and HTTP client for a Run (exercised by the end-to-end command test)
+│   └── services/
+│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report (exercised by the end-to-end command test)
+│       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
+├── core/                        — the rules: no rule module reads a configuration, and none imports application/ or infrastructure/
+│   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
+│   ├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
+│   ├── run-log-file.ts          — the newest Run log's name and the file probe, the check command's filesystem input (unit-tested)
+│   ├── pipeline/
+│   │   └── stage.ts             — the pipeline contract, types only: Stage<I, O> and RunContext; no registry, no executor
+│   ├── assets/
+│   │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download writes; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
 │   ├── discovery/
-│   │   └── discovery.test.ts
+│   │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
 │   ├── download/
-│   │   └── download.test.ts
+│   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets with an injected client and site inputs, no session, 403 retry (unit-tested)
 │   ├── gallery/
-│   │   ├── gallery-source.test.ts
-│   │   └── gallery-state.test.ts
-│   └── report/
-│       ├── list-run-report.test.ts
-│       ├── report.test.ts
-│       └── run-log.test.ts
+│   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the file they live in is infrastructure/storage/gallery-state-file.ts (unit-tested)
+│   ├── report/
+│   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport (unit-tested)
+│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
+│   └── source/
+│       └── re1999/
+│           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError; the HTTP client is injected (unit-tested)
+│           └── gallery-schema.ts — the list payload's zod schema, parseGalleryList, and the short-page refusal; officialNamesOf and falsePositivesAmong (unit-tested)
+└── infrastructure/              — the mechanisms: http, config, logging and storage; imports no application/, and reaches core/ only through the allow-list (below)
+    ├── config/
+    │   ├── config-read.ts       — the configuration schema's one home: parseConfig (strict), readConfig (tolerant), readLayeredConfig (.env over defaults, data/user.env over the app layer), the data-relative defaults, the Gallery list URL, and the User-Agent default (parses nothing at import; unit-tested)
+    │   └── config.ts            — the configuration, read once: loadConfig reads both layers in one call, refuses an unusable one with the schema's ZodError, and returns the values and paths a caller hands down (unit-tested)
+    ├── http/
+    │   └── http.ts              — the program's HTTP client: undici's fetch, the one place the implementation is named; the Gallery request and Download each take the smallest shape of it they use (exercised by the end-to-end command test)
+    ├── logging/
+    │   └── logger.ts            — pino: pretty console + synchronous JSONL Run log, with the level injected (ADR 0007) (unit-tested)
+    └── storage/
+        ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker, and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
+        ├── gallery-state-file.ts — the Gallery state file's read and write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
+        └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
+tests/                       — mirrors the sources it tests
+├── src/
+│   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
+│   ├── interfaces/          — the command's tests
+│   │   └── cli/
+│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the check it feeds, and the refusals (a usage error, a newer layout, an unusable configuration)
+│   ├── application/         — the use cases' tests
+│   │   └── services/
+│   │       └── verdict.service.test.ts — the newest-Run question answered from real logs, Gallery state and Mirror files
+│   ├── core/                — the rules' tests
+│   │   ├── app-root.test.ts
+│   │   ├── data-cycle-survival.test.ts
+│   │   ├── run-log-file.test.ts
+│   │   ├── wallpaper-url.test.ts
+│   │   ├── assets/
+│   │   │   └── image-asset.test.ts
+│   │   ├── discovery/
+│   │   │   └── discovery.test.ts
+│   │   ├── download/
+│   │   │   └── download.test.ts
+│   │   ├── gallery/
+│   │   │   └── gallery-state.test.ts
+│   │   ├── report/
+│   │   │   ├── fixtures/          — the two Run logs the tolerance is pinned on: written before and after the report's retirement (#161)
+│   │   │   ├── list-run-report.test.ts
+│   │   │   ├── report.test.ts
+│   │   │   └── run-log.test.ts
+│   │   └── source/
+│   │       └── re1999/
+│   │           ├── gallery-client.test.ts
+│   │           └── gallery-schema.test.ts
+│   └── infrastructure/      — the mechanisms' tests
+│       ├── config/
+│       │   ├── config-read.test.ts
+│       │   └── config.test.ts
+│       ├── logging/
+│       │   └── logger.test.ts
+│       └── storage/
+│           ├── data-layout.test.ts
+│           ├── gallery-state-file.test.ts
+│           └── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
 └── docs/                    — the tests whose subject is a committed document, not source
     ├── adr-index.test.ts    — every ADR in docs/adr/ has an index line, and every line names one (#109)
     ├── readme-styleguide.test.ts — the README style guide is committed and the steering file points at it (#125)
@@ -61,8 +110,42 @@ docs/
 ├── notes/                   — one design note per topic, explained by docs/notes/README.md
 └── readme-styleguide.md     — the standard a README change is held to (#125)
 scripts/
-└── check-branch.mjs         — pre-commit guard: refuse to commit on the default branch
+├── check-branch.mjs         — pre-commit guard: refuse to commit on the default branch
+└── wallpaper.ts             — the one command: `run` and `check` read the first word and await that entry; a bare invocation prints the usage and exits 1
 ```
+
+The layers' edges are one-way (ADR 0026), and `tests/src/layer-boundary.test.ts`
+is their enforcement: it reads the import graph of `src/` — the relative
+`import` and `export ... from` specifiers, with each `.js` specifier mapped to
+the `.ts` file it names — and a violation names the rule, the importing file,
+the imported file and the fix away from the layer. `node:` built-ins and package
+specifiers are outside the graph, and a relative specifier that resolves to no
+file fails rather than being skipped. `application/` may import `core/` and
+`infrastructure/`; it is the only layer that may know both a rule and a
+mechanism. The four rules:
+
+1. `core/` imports neither `application/` nor `infrastructure/`.
+2. `interfaces/` imports `application/` only — no `core/`, no `infrastructure/`.
+3. `infrastructure/` imports no `application/`.
+4. `infrastructure/` → `core/` only through this exact allow-list, each edge
+   with its reason:
+   - `config/config-read.ts` → `core/app-root.ts` — the data-root default the
+     layered read needs;
+   - `storage/gallery-state-file.ts` → `core/gallery/gallery-state.ts` — the
+     Gallery state's type and version.
+
+   Any other `infrastructure/` → `core/` edge fails, so a new one must be added
+   to the allow-list with a reason rather than appear quietly.
+
+`src/core/pipeline/stage.ts` is the pipeline contract and nothing else. A stage
+is a value, `{ name, run(input, context) }`, and `RunService` links the stages in
+order — Discovery, Download and Report. There is no registry and no executor, so
+adding a validation pass is adding a stage and one link, not editing an entry.
+
+`scripts/wallpaper.ts` is the one command: `pnpm wallpaper run` starts a Run and
+`pnpm wallpaper check` reads what it left behind. The dispatcher reads the first
+word and awaits the named entry, so each entry keeps its own printing and exit
+code; an invocation with no subcommand is refused rather than treated as a Run.
 
 `LICENSE` at the root is MIT, with a plain statement that the wallpapers belong
 to the official site and that this project stores or distributes none;
@@ -73,23 +156,37 @@ A Run's data lives in the data directory — the repository root's `data/` child
 or whichever root `RE1999_DATA_ROOT` names: `<data>/images` (the Mirror),
 `<data>/logs` (the Run logs) and `<data>/layout.json` (the version marker), with
 `<data>/user.env` for local overrides (#78).
-`core/data-layout.ts` owns that arrangement and the marker; a pre-#80 checkout is
-migrated by a same-volume rename on the first start, and an unrecognised or newer
-layout refuses to start instead of guessing. Nothing under the data directory is
-ever deleted by the program (ADR 0019).
+`src/infrastructure/storage/data-layout.ts` owns that arrangement and the marker;
+a pre-#80 checkout is migrated by a same-volume rename on the first start, and an
+unrecognised or newer layout refuses to start instead of guessing. Nothing under
+the data directory is ever deleted by the program (ADR 0019).
 
-Tests mirror the source tree under `tests/` (`core/report/report.ts` →
-`tests/core/report/report.test.ts`); `vitest.config.ts` scopes collection to
-`tests/**/*.test.ts`, so a test file left in a source tree never runs. There is
-one deliberate exception: a test whose subject is a committed document rather
-than source follows the document, never a feature or a source path. It keeps the
-document's basename — `tests/docs/readme-styleguide.test.ts` guards
-`docs/readme-styleguide.md` and the steering file's pointer at it,
-`tests/docs/readme.test.ts` guards `README.md` — or, where the prose has its own
-word for the document, the repository's name for it: `tests/docs/adr-index.test.ts`
-guards the index over `docs/adr/`, and `tests/docs/steering-file.test.ts` guards
-the steering file's two pointers — at `docs/agents/architecture.md` and
-`CODING_STANDARDS.md` — and its size budget (#134, #135).
+The configuration lives in `src/infrastructure/config/`: `config-read.ts` is the
+schema's one home and reads `.env` and `data/user.env` over the schema's defaults
+(the user layer wins), and `config.ts` is the one call (`loadConfig`) that reads
+it. Importing either parses nothing; `src/application/bootstrap.ts` performs the
+read once and hands the resulting value to the entry, so a Run that cannot read
+its configuration still fails before anything is written, and a check never
+opens a log directory by asking for a configuration.
+
+Tests mirror the source tree under `tests/` (`src/core/report/report.ts` →
+`tests/src/core/report/report.test.ts`); `vitest.config.ts` scopes collection to
+`tests/**/*.test.ts`, so a test file left in a source tree never runs. The one
+test whose subject is the source root rather than a module mirrors `src/`
+itself: `tests/src/layer-boundary.test.ts` reads the graph over everything
+under it (#162). The one end-to-end seam follows the command rather than a
+module: it starts `scripts/wallpaper.ts` as a real child process, so
+`tests/src/interfaces/cli/` holds it. There is one deliberate exception to
+mirroring source: a test whose subject is a committed document rather than
+source follows the document, never a feature or a source path. It keeps the
+document's basename —
+`tests/docs/readme-styleguide.test.ts` guards `docs/readme-styleguide.md` and the
+steering file's pointer at it, `tests/docs/readme.test.ts` guards `README.md` —
+or, where the prose has its own word for the document, the repository's name for
+it: `tests/docs/adr-index.test.ts` guards the index over `docs/adr/`, and
+`tests/docs/steering-file.test.ts` guards the steering file's two pointers — at
+`docs/agents/architecture.md` and `CODING_STANDARDS.md` — and its size budget
+(#134, #135).
 
 **Discovery is the Gallery list** (ADR 0018, closing the gate ADR 0006 opened):
 the site's own list endpoint returns every entry and every `pictureUrl` in one
@@ -97,5 +194,5 @@ unauthenticated request, and before #76 that list was only the authority the
 browser capture was checked against. Now it *is* the URL set — one Run covers the
 whole gallery — which also makes `gallery.officialTotal` exact and the
 new-vs-known delta id-keyed. A Run has no browser, no session and no captured
-traffic to filter; the Site asset rules in `core/wallpaper-url.ts` remain the
+traffic to filter; the Site asset rules in `src/core/wallpaper-url.ts` remain the
 vocabulary for "is this a Wallpaper", off the Run's path.
