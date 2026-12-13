@@ -5,16 +5,14 @@
 // `node_modules`, and `npm start` runs `node server.js` with the package root as
 // the working directory — the one property that makes the zero-argument root
 // resolution (`core/app-root.ts`) land on the tree itself. This module owns the
-// shape of the manifest the build writes as `build/package.json`;
-// `scripts/build.ts` reads the repository's fields and writes the result, and
-// `scripts/package.ts` reads the dependency map back through this module rather
-// than parsing the shape a second time.
+// shape of the manifest the build writes as `build/package.json`; `scripts/build.ts`
+// reads the repository's fields and writes the result.
 //
 // It repeats three facts from the repository manifest on purpose, and each has
 // exactly one source:
 //
-//   - `version` comes from `scripts/package-version.ts`, the same reader the
-//     packager names the archive with (#79);
+//   - `version` comes from `scripts/package-version.ts`, the one reader the
+//     build also uses for the bundles' injected `RE1999_VERSION` (#79);
 //   - `engines.node` is the repository's floor, which the build also injects
 //     into the bundles (`RE1999_NODE_FLOOR`, enforced by `core/node-floor.ts`);
 //   - `dependencies.sharp` is the build's one allowed external
@@ -82,27 +80,4 @@ export function shippedManifestOf(repository: unknown, version: string): Shipped
     scripts: { start: START_SCRIPT },
     dependencies: { sharp: sharpSpec },
   }
-}
-
-/**
- * The runtime dependencies a shipped manifest declares, as name → spec.
- *
- * The packager reads `build/package.json` back and compares the generated
- * lockfile against exactly this map, so the shape is read here — where the
- * manifest's shape is decided — rather than parsed again by the caller. `null`
- * means the value is not a manifest with a dependency map; a dependency whose
- * spec is not a usable string throws, because a lockfile comparison that skipped
- * it would accept a resolution the archive does not declare.
- */
-export function shippedDependenciesOf(manifest: unknown): Record<string, string> | null {
-  if (!isRecord(manifest) || !isRecord(manifest.dependencies)) return null
-
-  const dependencies: Record<string, string> = {}
-  for (const [name, spec] of Object.entries(manifest.dependencies)) {
-    if (typeof spec !== 'string' || spec.trim() === '') {
-      throw new Error(`shipped manifest: ${name} has no usable version`)
-    }
-    dependencies[name] = spec
-  }
-  return dependencies
 }
