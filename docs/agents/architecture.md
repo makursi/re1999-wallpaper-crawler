@@ -69,9 +69,10 @@ to the official site and that this project stores or distributes none;
 `package.json`'s `license` field is the same word rather than a second truth.
 `tests/docs/readme.test.ts` pins that agreement.
 
-A Run's data lives in the data directory, never in the program directory:
-`<data>/images` (the Mirror), `<data>/logs` (the Run logs) and `<data>/layout.json`
-(the version marker), with `<data>/user.env` for local overrides (#78).
+A Run's data lives in the data directory — the repository root's `data/` child,
+or whichever root `RE1999_DATA_ROOT` names: `<data>/images` (the Mirror),
+`<data>/logs` (the Run logs) and `<data>/layout.json` (the version marker), with
+`<data>/user.env` for local overrides (#78).
 `core/data-layout.ts` owns that arrangement and the marker; a pre-#80 checkout is
 migrated by a same-volume rename on the first start, and an unrecognised or newer
 layout refuses to start instead of guessing. Nothing under the data directory is

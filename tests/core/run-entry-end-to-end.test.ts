@@ -9,8 +9,9 @@
 // and the pipeline's own modules are not mocked: the only thing faked is the site.
 //
 // What it pins is the seam the deletion work must not lose: the process's exit
-// code, a Run log that carries the `run_report` and closes its Run events with
-// it, and every Wallpaper the list named on disk in the Mirror.
+// code — 0 for a Run off the stub, 1 for a data layout the program refuses — a
+// Run log that carries the `run_report` and closes its Run events with it, and
+// every Wallpaper the list named on disk in the Mirror.
 
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
@@ -23,14 +24,14 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { GALLERY_LIST_PATH } from '../../core/config-read.js'
+import { DATA_LAYOUT_VERSION } from '../../core/data-layout.js'
 import { parseRunReport } from '../../core/report/run-log.js'
 import { newestRunLogPath } from '../../core/run-log-file.js'
 import { wallpaperNameOf } from '../../core/wallpaper-url.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 const RUN_ENTRY = path.join(REPO_ROOT, 'core', 'main.ts')
-/** The site's list path, relative to `BASE_ORIGIN` (docs/adr/0006). */
-const GALLERY_LIST_PATH = '/activity/official/websites/picture/query'
 
 /**
  * The configuration keys a child must not inherit from the machine running the
@@ -277,5 +278,53 @@ describe('the Run entry as a real process', () => {
     for (const wallpaper of WALLPAPERS) {
       expect(stub.requests).toContain(`GET ${wallpaper.path}`)
     }
+  }, 120_000)
+
+  it('refuses a newer data layout with a Chinese refusal and a non-zero exit', async () => {
+    const install = fs.mkdtempSync(path.join(os.tmpdir(), 'run-entry-refusal-'))
+    roots.push(install)
+    const appRoot = path.join(install, 'app')
+    const dataRoot = path.join(install, 'data')
+    fs.mkdirSync(appRoot)
+    // A layout one version ahead of this program: the data belongs to a newer
+    // program, so the Run must refuse rather than guess at it.
+    const marker = path.join(dataRoot, 'layout.json')
+    const markerText = `${JSON.stringify({ version: DATA_LAYOUT_VERSION + 1 })}\n`
+    fs.mkdirSync(dataRoot, { recursive: true })
+    fs.writeFileSync(marker, markerText, 'utf8')
+
+    const stub = await startStub()
+    const outcome = await runEntry(
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        // The layout is checked after the eager configuration parses, so the
+        // child still needs a usable origin — but the refusal must arrive
+        // before any request reaches the stub.
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // 1. The process refuses. The deleted boot smoke used to prove that a
+    //    layout this program cannot read stops it; a Run that cannot read its
+    //    data must not exit 0.
+    if (outcome.code !== 1) {
+      throw new Error(`the Run entry exited ${outcome.code}, not 1\n${outcome.output}`)
+    }
+
+    // 2. The refusal is the program's Chinese explanation, naming the marker
+    //    and both versions — not an unrelated crash that also exits 1.
+    expect(outcome.output).toContain('数据目录的布局版本是')
+    expect(outcome.output).toContain(`高于本程序支持的版本 ${DATA_LAYOUT_VERSION}`)
+    expect(outcome.output).toContain(marker)
+
+    // 3. The refusal was a read: the marker is byte-identical, and no log or
+    //    Mirror was written, because nothing reached the stub.
+    expect(fs.readFileSync(marker, 'utf8')).toBe(markerText)
+    expect(fs.existsSync(path.join(dataRoot, 'logs'))).toBe(false)
+    expect(fs.existsSync(path.join(dataRoot, 'images'))).toBe(false)
+    expect(stub.requests).toEqual([])
   }, 120_000)
 })

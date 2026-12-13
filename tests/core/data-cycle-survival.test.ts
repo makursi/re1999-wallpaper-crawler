@@ -185,12 +185,12 @@ describe('a Run round trip over a temporary data directory', () => {
     const after = snapshot(dataRoot)
     expectSurvivors(before, after, [path.join('images', '.gallery-state.json')])
     expect(after.get('layout.json')?.toString()).toContain(`"version": ${DATA_LAYOUT_VERSION}`)
-    // The old cache directory stayed in the program directory, untouched, and
-    // the Run created nothing beside it.
+    // The old cache directory stayed in the application root, untouched, and
+    // the Run created nothing beside it: the root's whole file set is
+    // unchanged, not merely the files that were there before.
     const consoleCache = path.join('web', '.console-cache', 'thumbnails', '1000_existing.jpg')
     expect(beforeApp.has(consoleCache)).toBe(true)
-    expect(snapshot(appRoot).has(consoleCache)).toBe(true)
-    expectSurvivors(beforeApp, snapshot(appRoot))
+    expect(snapshot(appRoot)).toEqual(beforeApp)
 
     // And a second start is a no-op: no migration, no marker rewrite.
     const again = ensureDataLayout({

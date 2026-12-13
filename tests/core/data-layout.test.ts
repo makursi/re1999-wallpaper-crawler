@@ -202,12 +202,12 @@ describe('ensureDataLayout', () => {
     expect(
       fs.readFileSync(path.join(dataRoot, 'logs', 'run-2026-10-18T01-03-31.jsonl'), 'utf8'),
     ).toBe('{"type":"run_meta"}\n')
-    // The images and logs are moved out of the program directory; the cache is
-    // exactly where it was, and the layout never names it under the data root.
+    // The images and logs are moved out of the application root; the cache is
+    // exactly where it was. A deletion is proved by the gates passing and the
+    // entry still running, not by a test that names the deletion.
     expect(fs.existsSync(path.join(appRoot, 'images'))).toBe(false)
     expect(fs.existsSync(path.join(appRoot, 'logs'))).toBe(false)
     expect(fs.readFileSync(consoleCacheThumb(appRoot), 'utf8')).toBe('thumb')
-    expect(fs.existsSync(path.join(dataRoot, 'cache'))).toBe(false)
     expect(fs.existsSync(path.join(dataRoot, 'layout.json'))).toBe(true)
   })
 

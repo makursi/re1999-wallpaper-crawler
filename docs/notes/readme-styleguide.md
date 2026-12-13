@@ -15,27 +15,29 @@ is written and does not reopen that.
 
 ## Settled
 
-- **Principles, not a skeleton.** The guide states the five information points,
-  the prose rules and the two-language rule. It prescribes no section skeleton
-  and no section order, because the document's shape follows the product, and a
-  mandated template would turn today's accretion into tomorrow's rule. (#125)
+- **Principles, not a skeleton.** The guide states the information points and
+  the prose rules; the two-language rule went with the English variant (#150,
+  ADR 0025). It prescribes no section skeleton and no section order, because the
+  document's shape follows the product, and a mandated template would turn
+  today's accretion into tomorrow's rule. (#125)
 - **Audience-neutral vocabulary, with the repository-wide change deferred.** A
   product document names the product and its operations, never a population;
   the guide's rule line carries the retired words so the rule is executable.
-  `CONTEXT.md`, `CONTEXT-MAP.md`, `CHANGELOG.md`, `HISTORY.md`, `docs/notes/` and
-  the untouched lines of `AGENTS.md` keep their wording for now: retiring it
-  everywhere would make this change unreviewable, and it is its own issue.
-  (#125)
-- **The status line is a version number checked against the manifest.** The
-  document's status point becomes one line naming the release, and the document
-  contract compares that number with `package.json`'s `version`. A forgotten
-  edit fails a check instead of shipping a stale document, and the guide holds
-  no literal that could drift. (#125)
-- **The two variants are held by one set of assertions, not a comparison test.**
-  The one document contract runs the same assertions over both files, so a fact
-  present in one variant and missing from the other fails. A separate
-  mirror-comparison test would assert shape instead of facts, and the guide
-  refuses a shape. (#125)
+  `CONTEXT.md`, `CONTEXT-MAP.md`, `HISTORY.md`, `docs/notes/` and the untouched
+  lines of `AGENTS.md` keep their wording for now: retiring it everywhere would
+  make this change unreviewable, and it is its own issue. (#125)
+- **The status line was a version number checked against the manifest, until
+  the document stopped naming a release (#150, ADR 0025).** The document's
+  status point became one line naming the release, and the document contract
+  compared that number with `package.json`'s `version`. A forgotten edit failed
+  a check instead of shipping a stale document, and the guide held no literal
+  that could drift. (#125)
+- **The two variants were held by one set of assertions, not a comparison
+  test.** The one document contract ran the same assertions over both files, so
+  a fact present in one variant and missing from the other failed. A separate
+  mirror-comparison test would have asserted shape instead of facts, and the
+  guide refuses a shape. The English variant went with the release, so the
+  contract now covers `README.md` alone (#150, ADR 0025). (#125)
 - **The guide is a development document, and the whitelist proves it.** The
   archive's whitelist is a list of names and no `docs/` path has one, so the
   packager's predicate refuses `docs/readme-styleguide.md`; the whitelist test
@@ -45,25 +47,26 @@ is written and does not reopen that.
   pointer line to `docs/readme-styleguide.md`, and the document contract asserts
   both the pointer and the file's existence, so a session about to edit the
   product document finds the standard in the first file it reads. (#125)
-- **The two variants landed as two commits, so the rule binds landing.** Tickets
+- **The two variants landed as two commits, so the rule bound landing.** Tickets
   #126 and #127 landed the variants in separate commits on one branch. The guide
-  therefore requires both variants to land together and neither to be merged
-  without the other, instead of requiring one commit to carry both. (#126, #127)
-- **The English rollback condition uses the stricter model.** The English
-  variant says not to delete the old folder until the new version "has worked
+  therefore required both variants to land together and neither to be merged
+  without the other, instead of requiring one commit to carry both. That
+  requirement went with the English variant (#150, ADR 0025). (#126, #127)
+- **The English rollback condition used the stricter model.** The English
+  variant said not to delete the old folder until the new version "has worked
   properly once", not the weaker "has run at least once": a reader who deletes
-  the fallback after one failed launch has lost it. (#127)
+  the fallback after one failed launch has lost it. The variant and the update
+  it described were removed with the release (#142, ADR 0025). (#127)
 
 ## Open
 
 - **The repository-wide vocabulary change.** The Prerequisites section of
-  `AGENTS.md` is clean, and so are the two product documents. `CONTEXT.md`,
-  `CONTEXT-MAP.md`, `CHANGELOG.md`, `HISTORY.md`, `docs/notes/` and the remaining
-  `AGENTS.md` wording — including its description of `CHANGELOG.md` — still use
-  the retired population labels; #129 sweeps them and decides the replacement
-  shape per occurrence, the boundary for the dated records and the changelog's
-  register. Its fallback, if it cannot be scheduled, is this state: the rule
-  binds the product documents only, and the guide says so.
+  `AGENTS.md` is clean, and so is the product document. `CONTEXT.md`,
+  `CONTEXT-MAP.md`, `HISTORY.md`, `docs/notes/` and the remaining `AGENTS.md`
+  wording still use the retired population labels; #129 sweeps them and decides
+  the replacement shape per occurrence and the boundary for the dated records.
+  Its fallback, if it cannot be scheduled, is this state: the rule binds the
+  product document only, and the guide says so.
 
 ## Rejected
 

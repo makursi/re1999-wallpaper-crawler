@@ -48,7 +48,9 @@ const DEFAULT_BATCH_SIZE = 4
 const APP_ENV_FILE_NAME = '.env'
 const USER_ENV_FILE_NAME = 'user.env'
 // The site's own gallery list path, relative to BASE_ORIGIN (docs/adr/0006).
-const GALLERY_LIST_PATH = '/activity/official/websites/picture/query'
+// Exported because the client and the stub that stands in for the site must
+// agree on the path; a literal repeated beside each could drift from the other.
+export const GALLERY_LIST_PATH = '/activity/official/websites/picture/query'
 
 export const configSchema = z.object({
   BASE_ORIGIN: z.url(),

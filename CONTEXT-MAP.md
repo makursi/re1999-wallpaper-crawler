@@ -66,6 +66,6 @@
 | The pre-commit branch guard              | `scripts/check-branch.mjs` |
 
 The tests mirror the modules they test under `tests/core/`; the document tests
-under `tests/docs/` and the script tests under `tests/scripts/` guard the
-committed documents. CI runs `pnpm fmt:check`, `pnpm lint`, `pnpm typecheck` and
-`pnpm test`; there is no build and no release (ADR 0025).
+under `tests/docs/` guard the committed documents. CI runs `pnpm fmt:check`,
+`pnpm lint`, `pnpm typecheck` and `pnpm test`; there is no build and no release
+(ADR 0025).

@@ -10,7 +10,9 @@ answer back in.
 A note has four parts, always: the question, the settled branches, the open
 branches, and the rejected branches with their reasons. The fourth is the one
 that keeps a dead end dead; `HISTORY.md`'s rejected list does the same job for
-code.
+code. A note is a dated record: its paths are the paths of its day, and a note
+whose subject has since been retired says so in its own header rather than being
+rewritten.
 
 ## Open: look for prior art first
 

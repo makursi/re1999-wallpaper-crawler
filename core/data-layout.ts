@@ -1,11 +1,12 @@
 // ── The layout of the user's data ───────────────────────────────────
 //
-// The user's things live in one directory that is not the program's files: the
-// root's own `data/` in a released program, or — in a source checkout — the
-// repository's `data/` (#80, #117). Replacing the program therefore cannot touch
-// the Mirror or the Run logs, and deleting the folder is the only uninstall.
+// The user's things live under one data root: the directory `RE1999_DATA_ROOT`
+// names when a caller points the data elsewhere, otherwise the application
+// root's `data/` child — in a source run, the repository's own `data/` (#78,
+// #80, #117). A Run writes the Mirror and the Run logs there, and the program
+// keeps no user data of its own.
 //
-// The Data root is an injection, never a deduction from a module's position:
+// The data root is an injection, never a deduction from a module's position:
 // `core/app-root.ts` resolves it once and every layer receives it (#78). What
 // this module adds is the arrangement *inside* it:
 //
