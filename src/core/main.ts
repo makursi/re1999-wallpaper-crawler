@@ -255,25 +255,25 @@ async function main() {
   if (USER_CONFIG_NOTICE !== null) logger.info(USER_CONFIG_NOTICE)
 
   // 1. Discovery. One unauthenticated request carries the whole gallery, so
-  // every Run starts from the same complete URL set the site lists (#76).
+  // every Run starts from the same complete Wallpaper set the site lists (#76).
   logger.info('1. Asking the gallery list...')
   const discoveryStartedAt = Date.now()
   const galleryList = await loadGalleryList(logger)
   const discovery = discoverFromList(galleryList, Date.now() - discoveryStartedAt)
-  logger.info(`   Wallpapers to download: ${discovery.urls.length}`)
+  logger.info(`   Wallpapers to download: ${discovery.assets.length}`)
 
-  if (discovery.urls.length === 0) {
+  if (discovery.assets.length === 0) {
     logger.warn('No Wallpapers to download: the gallery list was not read.')
     printSummary(logger, finishRun(logger, meta, discovery, [], galleryList))
     return
   }
 
-  // 2. Download every URL in the list.
+  // 2. Download every asset in the list.
   logger.info('2. Downloading images...')
   fs.mkdirSync(IMAGES_DIR, { recursive: true })
 
   const outcomes = await downloadBatch(
-    discovery.urls,
+    discovery.assets,
     IMAGES_DIR,
     BATCH_SIZE,
     { baseOrigin: BASE_ORIGIN, userAgent: USER_AGENT },

@@ -1,22 +1,25 @@
-// ── Discovery: the Gallery list is the Wallpaper URL set (#76) ─────
+// ── Discovery: the Gallery list is the Wallpaper asset set (#76) ───
 //
 // The gallery page renders a handful of thumbnails at a time, so capturing its
 // traffic saw 18–45% of the gallery. The site's own list endpoint answers the
 // whole question in one unauthenticated request (ADR 0006), so a Run's Discovery
-// is that request: every entry's `pictureUrl`, in the list's order.
+// is that request: every entry becomes an `ImageAsset` — the Gallery's own id,
+// its `pictureUrl` and the file name the Mirror compares — in the list's order.
 //
 // Site asset rules (`src/core/wallpaper-url.ts`) stay the vocabulary for "is this a
 // Wallpaper", but no longer sit on the Run's path — the list is the authority on
 // what a Wallpaper is, and a captured URL no longer exists to filter.
 
+import type { ImageAsset } from '../assets/image-asset.js'
 import { falsePositivesAmong } from '../gallery/gallery-source.js'
 import type { GalleryList } from '../gallery/gallery-source.js'
 import type { CaptureAudit, DiscoveryStats } from '../report/report.js'
+import { wallpaperNameOf } from '../wallpaper-url.js'
 
 /** What one Run's Discovery produced. */
 export interface DiscoveryResult {
-  /** The Wallpaper URL set Download consumes; empty when the list was unavailable. */
-  urls: string[]
+  /** The Wallpaper assets Download consumes; empty when the list was unavailable. */
+  assets: ImageAsset[]
   /** The report's `discovery` block, kept in its existing shape. */
   stats: DiscoveryStats
   /**
@@ -62,13 +65,23 @@ export function discoverFromList(list: GalleryList | null, durationMs: number): 
   }
 
   if (list === null) {
-    return { urls: [], stats: unavailableStats(durationMs), capture }
+    return { assets: [], stats: unavailableStats(durationMs), capture }
   }
 
-  const urls = [...new Set(list.entries.map(entry => entry.url))]
+  // One asset per Wallpaper URL: the first entry that names a URL keeps its id,
+  // so a repeated URL is still downloaded once, with the identity the list gave
+  // it. The file name is `wallpaperNameOf`'s — the one name rule the Mirror and
+  // the Gallery state compare.
+  const assets: ImageAsset[] = []
+  const seen = new Set<string>()
+  for (const entry of list.entries) {
+    if (seen.has(entry.url)) continue
+    seen.add(entry.url)
+    assets.push({ id: entry.id, url: entry.url, filename: wallpaperNameOf(entry.url) })
+  }
 
   return {
-    urls,
+    assets,
     stats: {
       // The request that carries the whole inventory either completed or did
       // not. There is no settling loop left for convergence to describe.
@@ -77,9 +90,9 @@ export function discoverFromList(list: GalleryList | null, durationMs: number): 
       totalIdleSec: 0,
       // The one response carried every entry; nothing was read from a DOM. Both
       // counters count URLs, as they always did, so a repeated URL counts once.
-      networkCount: urls.length,
+      networkCount: assets.length,
       domCount: 0,
-      combinedCount: urls.length,
+      combinedCount: assets.length,
       // No thumbnails were clicked: there is no page.
       thumbnailsClicked: 0,
       discoveryDurationMs: durationMs,

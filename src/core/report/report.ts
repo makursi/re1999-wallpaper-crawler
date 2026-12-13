@@ -58,7 +58,7 @@ export interface DiscoveryStats {
   networkCount: number
   /** Always `0`: no DOM exists any more (kept for the shape). */
   domCount: number
-  /** The Wallpaper URL set the Run downloads — the list's own URLs. */
+  /** The Wallpaper set the Run downloads — the list's own entries. */
   combinedCount: number
   /** Always `0`: no thumbnail was clicked (kept for the shape). */
   thumbnailsClicked: number

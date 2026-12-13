@@ -20,10 +20,12 @@ src/                             — the program's source root
     ├── check-run.ts             — the verdict CLI: newest Run log + Gallery state + file probe → print, exit 0/1
     ├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
     ├── run-log-file.ts          — the newest Run log's name and the file probe, the verdict's filesystem input (unit-tested)
+    ├── assets/
+    │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download writes; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
     ├── discovery/
-    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's URL set and the report's counters/capture audit (the list request itself stays in gallery-source.ts; unit-tested)
+    │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set and the report's counters/capture audit (the list request itself stays in gallery-source.ts; unit-tested)
     ├── download/
-    │   └── download.ts          — parallel batch downloads via undici (injected client and site inputs), no session, 403 retry (unit-tested)
+    │   └── download.ts          — parallel batch downloads of the Run's ImageAssets via undici (injected client and site inputs), no session, 403 retry (unit-tested)
     ├── gallery/
     │   ├── gallery-source.ts    — the site's gallery list endpoint: fetch + validate (unit-tested)
     │   └── gallery-state.ts     — cross-run id set + mirror check, writes <data>/images/.gallery-state.json (unit-tested)
@@ -41,6 +43,8 @@ tests/                       — mirrors the sources it tests
 │       ├── run-entry-end-to-end.test.ts
 │       ├── run-log-file.test.ts
 │       ├── wallpaper-url.test.ts
+│       ├── assets/
+│       │   └── image-asset.test.ts
 │       ├── discovery/
 │       │   └── discovery.test.ts
 │       ├── download/
