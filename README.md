@@ -1,32 +1,55 @@
 # 重返未来：1999 壁纸下载器
 
+[![CI](https://github.com/makursi/re1999-wallpaper-crawler/actions/workflows/ci.yml/badge.svg)](https://github.com/makursi/re1999-wallpaper-crawler/actions/workflows/ci.yml)
+
 从[官网](https://re.bluepoch.com)的 Gallery 列表一次读出全部壁纸地址，再把图片下载到本地。程序不打开浏览器，不需要登录，也不保存会话。
 
-## 前置条件
+## 状态
 
-需要 [Node.js](https://nodejs.org/) 22.22.1 或更高版本，以及 pnpm。第一次使用前，在仓库里安装一次依赖：
+维护中。程序从仓库直接运行，没有要安装的发布包。
+
+## 准备工作
+
+需要 [Node.js](https://nodejs.org/) 22.22.1 或更高版本，以及 pnpm 12（具体版本由 `package.json` 的 `packageManager` 字段固定）。
+
+在仓库根安装一次依赖：
 
 ```sh
 pnpm install
 ```
 
-## 配置
-
-仓库根的 `.env` 里写一行，指向官网：
+在仓库根新建 `.env`，写一行：
 
 ```sh
 BASE_ORIGIN=https://re.bluepoch.com
 ```
 
-程序启动时读取它。缺这一行，程序在开始抓取前就报错退出。
+`.env` 不在版本控制里，所以要自己创建。缺这一行，程序在开始抓取前就报错退出。
 
-## 抓取
+## 运行
 
 ```sh
 pnpm core:run
 ```
 
-程序请求官网的 Gallery 列表，把图片下载到 `data/images/`。全量 1000 多张、约 2 GB，视网速需要 10 到 40 分钟。中途停下也没关系：下次运行会跳过已下载的文件，只补没下完的。
+程序请求官网的 Gallery 列表，把图片下载到 `data/images/`。第一次运行要把整份清单下载下来，之后每次只补新增的。
+
+一次运行结束时的终端摘要，数字取决于当天的官方清单：
+
+```text
+========================================
+           DOWNLOAD SUMMARY
+========================================
+  Wallpapers in list : 1092
+  Wallpapers found   : 1092
+  Successfully saved : 40
+  Skipped (existing) : 1052
+  Failed             : 0
+  Total size on disk  : 2227.3 MB
+========================================
+```
+
+中途停下再运行也没关系：`data/images/` 里已有的文件会跳过。CDN 文件名带内容哈希，同名即同内容。
 
 ## 检查最近一次运行
 
@@ -40,29 +63,63 @@ pnpm check-run
 - `explained`：只有常规的已知差异，例如本地多出官网已下架的文件，退出码 0。
 - `defect`：其他情况，退出码 1。
 
-日志里没有 `run_report` 是日志本身的问题，不能证明抓取失败。
+日志里没有 `run_report`，说明这份日志本身缺了一块，不能证明抓取失败。
+
+## 配置
+
+同名环境变量优先于 `data/user.env`，`data/user.env` 优先于 `.env`。下面几项写在 `.env` 或 `data/user.env` 里：
+
+| 键 | 含义 | 默认值 |
+|---|---|---|
+| `BASE_ORIGIN` | 站点源 | 无（必填） |
+| `IMAGES_DIR` | 壁纸目录，相对数据目录 | `images` |
+| `LOG_DIR` | 运行日志目录，相对数据目录 | `logs` |
+| `BATCH_SIZE` | 同时下载的数量，1 到 20 | `4` |
+
+`USER_AGENT` 改写下载请求的 User-Agent，默认是一个 Chrome 的 UA。`LOG_LEVEL` 抬高日志级别：默认 `debug`，全部写进运行日志，终端只显示 `info` 及以上。
 
 ## 数据位置
 
 程序的数据都在仓库根的 `data/` 里，第一次运行时自动创建：
 
 | 位置 | 内容 |
-|------|------|
+|---|---|
 | `data/images/` | 下载的壁纸 |
-| `data/logs/` | 每次运行的日志，文件名是 `run-<runId>.jsonl` |
-| `data/layout.json` | 数据目录的版本标记，程序自己维护 |
+| `data/images/.gallery-state.json` | 上次运行见过的条目 id，用来算新增 |
+| `data/logs/` | 每次运行一份日志，文件名是 `run-<runId>.jsonl` |
+| `data/layout.json` | 数据目录的布局版本标记，程序自己维护 |
 | `data/user.env` | 可选的本地配置覆盖，一般用不到 |
 
-程序不在 `data/` 之外写任何东西。
+程序不在 `data/` 之外写任何东西，也不删除 `data/` 里的东西。
 
-## 版权
+## 结构
 
-壁纸的版权归官方（Bluepoch）所有。本项目不存储、也不分发壁纸文件：仓库里没有壁纸原图，程序只把官网提供的图片保存到运行它的这台电脑上。代码用 MIT 许可证，见 [LICENSE](https://github.com/makursi/re1999-wallpaper-crawler/blob/main/LICENSE)。
+一次运行走四步，每步一个模块：
+
+1. 读官方清单（`core/gallery/gallery-source.ts`）：一次请求拿到全部条目和总数。
+2. 生成待下载的地址集合（`core/discovery/discovery.ts`）：去重后的壁纸地址。
+3. 下载（`core/download/download.ts`）：按 `BATCH_SIZE` 并发，存在的文件跳过，403 重试一次。
+4. 出结论（`core/report/report.ts`、`core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm check-run` 从同一份日志读回来。
+
+每个模块的归属和对应的测试在 [docs/agents/architecture.md](docs/agents/architecture.md)。
+
+## 文档
+
+- [AGENTS.md](AGENTS.md)：开发命令、目录约定，以及每一轮迭代的规矩。
+- [CONTEXT.md](CONTEXT.md)：领域词表，Discovery 与 Download 两个子域。
+- [docs/adr/README.md](docs/adr/README.md)：决策记录索引，一条一行。
+- [HISTORY.md](HISTORY.md)：每次迭代的触发、决策、验证数字和教训。
 
 ## 反馈与问题
 
-遇到问题，到 [Issues](https://github.com/makursi/re1999-wallpaper-crawler/issues) 提问或报告。附上 `data/logs/` 里最新一次运行的日志。
+遇到问题，到 [Issues](https://github.com/makursi/re1999-wallpaper-crawler/issues) 提问或报告，并附上 `data/logs/` 里最新的一份运行日志。
 
-## 源码
+## 贡献
 
-开发命令、目录结构和全部约定见仓库根的 [AGENTS.md](https://github.com/makursi/re1999-wallpaper-crawler/blob/main/AGENTS.md)。这份 README 只讲怎么运行。
+`main` 只通过合并的 PR 变更：先开分支，再改文件。提交信息用英文的 conventional 风格。合并前要让 CI 的四项检查通过：格式化、lint、类型检查、测试。流程细节在 [AGENTS.md](AGENTS.md)。
+
+## 许可证
+
+代码用 MIT 许可证，见 [LICENSE](LICENSE)。
+
+壁纸的版权归官方（Bluepoch）所有。本项目不存储、也不分发壁纸文件：仓库里没有壁纸原图，程序只把官网提供的图片保存到运行它的这台电脑上。
