@@ -68,30 +68,45 @@ the layer words describe edges, not features.
 
 ## The layers and their edges
 
-Four directions, stated once:
+The permitted direction, stated once: `application` may import `core` and
+`infrastructure`. It owns the sequence, the use cases and the composition root,
+and it is the only layer that may know both a rule and a mechanism. The four
+rules that constrain the rest follow, and `tests/src/layer-boundary.test.ts` is
+their enforcement, not this paragraph.
 
-- `interfaces` may import `application` only. It owns argv, printing and the
-  process exit code.
-- `application` may import `core` and `infrastructure`. It owns the sequence,
-  the use cases and the composition root; it is the only layer that may know
-  both a rule and a mechanism.
-- `core` may import neither `application` nor `infrastructure`. It owns the
-  rules, reads no configuration and writes no file of its own accord.
-- `infrastructure` may import neither `application` nor `core`'s rules. It owns
-  the mechanisms — http, config, logging, storage.
+1. `core` imports neither `application` nor `infrastructure`. It owns the rules,
+   reads no configuration and writes no file of its own accord.
+2. `interfaces` imports `application` only — no `core`, no `infrastructure`. It
+   owns argv, printing and the process exit code.
+3. `infrastructure` imports no `application`. It owns the mechanisms — http,
+   config, logging, storage.
+4. `infrastructure` → `core` is allowed only through this exact allow-list, each
+   edge with its reason:
+   - `config/config-read.ts` → `core/app-root.ts` — the data-root default the
+     layered read needs;
+   - `storage/gallery-state-file.ts` → `core/gallery/gallery-state.ts` — the
+     Gallery state's type and version.
+
+   Any other `infrastructure` → `core` edge fails, so a new one must be added
+   here with a reason rather than appear quietly.
+
+Only relative specifiers between modules under `src/` are the graph; `node:`
+built-ins and package specifiers are outside it. The test walks `src/**/*.ts`,
+parses the relative `import` and `export ... from` specifiers, maps each `.js`
+specifier to the `.ts` file it names, resolves it under `src/`, and classifies
+each file by its first directory segment. A relative specifier that resolves to
+no file is a failure, so a typo cannot hide an edge. A violation names the rule,
+the importing file, the imported file and the fix, so a reader can act without
+opening this ADR; the message and this section use the same numbered rules. The
+test is a static check, not a behavioural seam: it imports no application
+module, starts no process and reads no data directory. A static check that has
+only ever been green has not been tested, so #162 proves it by making
+`core/app-root.ts` import `infrastructure/config/config-read.ts` once and then
+reverting that import; the suite stays green.
 
 Each directory answers the question this effort asked every proposed directory:
 what fails if this does not exist. A layer's job is its permitted edge, not a
 noun in the tree.
-
-The rule is enforced by a test (#162), not only by this paragraph. The test
-parses the import graph of `src/`, maps each `.js` specifier to the `.ts` file
-it names, and fails naming the rule that was broken and the file that broke it,
-so a reader can act without opening this ADR. A static check that has only ever
-been green has not been tested, so #162 proves it by importing across a
-forbidden edge once. The concrete edge list is drawn against the finished tree
-rather than against this diagram, which is why the map leaves that detail open;
-the four directions above are what the list must not permit.
 
 ## The pipeline stage is the unit of extension
 
@@ -154,12 +169,22 @@ the Run before anything is written.
 
 The writer stops emitting every key that cannot carry a value: the four
 always-zero Discovery counters, `discovery.coverage`, the Site asset section,
-and `defects.discoveryLeak` and `defects.siteAssetFalsePositive`, whose lists are
-always empty. The reader keeps accepting
-them, so a Run log written before this change still yields a report and still
-produces a verdict; the three-state verdict and `check-run`'s exit codes do not
-move. No `reportVersion` is added: the report's version is the repository's
-version, and a second version number would be a second source of truth.
+and `defects.discoveryLeak`, whose list is always empty.
+
+`defects.siteAssetFalsePositive` is **not** retired. It is still written — as
+`{count: 0, urls: []}` whenever the Gallery list was read, and as `null` when it
+was not — so it carries a value that varies: `null` means "not checked", and the
+run-log reader reads it that way. The reader ties it to the Mirror gap, refusing
+a record where `defects.mirrorGap` and `defects.siteAssetFalsePositive` disagree
+about being checked, so a writer that emitted `null` unconditionally (or dropped
+the key) would refuse every new report and no Run would produce a verdict. The
+key survives because its `null` still means something.
+
+The reader keeps accepting the retired keys, so a Run log written before this
+change still yields a report and still produces a verdict; the three-state
+verdict and `check-run`'s exit codes do not move. No `reportVersion` is added:
+the report's version is the repository's version, and a second version number
+would be a second source of truth.
 
 ADR 0018 kept every key because the reader's contract required the shape. The
 reader keeps that guarantee; the writer's half of it ends in #161. That is a
@@ -314,11 +339,11 @@ packaged install, the Run's contract and the data directory — stands.
 - Importing a module has no side effect; configuration is read once, by
   bootstrap. A Run still fails before it starts on a missing or unusable
   configuration, now through the composition root rather than an import.
-- The version does not move in this ticket, and it will not become a MAJOR: none
-  of the repository's three MAJOR conditions — the data layout, the configuration
-  keys, how the program is installed and updated — changes, and the command
-  rename is a habit rather than an install. The number is decided when the last
-  slice lands (#162).
+- The version moves from `3.0.0` to `3.1.0` in #162: a MINOR, because none of
+  the repository's three MAJOR conditions — a change to the data layout, to the
+  configuration keys, or to how the program is installed and updated (ADR 0021,
+  ADR 0024, ADR 0025) — happens in this effort. A restructure under `src/` is
+  none of the three.
 - The seven slices are chained by their blocking edges: #156 unblocks the rest,
   #157–#159 follow it, #160 needs #158 and #159, #161 follows, and #162 needs
   #159 and #160 and graduates the map's first open branch. Each leaves the four

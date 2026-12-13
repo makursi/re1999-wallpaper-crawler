@@ -45,7 +45,7 @@ src/                             — the program's source root (a layout, not a 
 │       └── re1999/
 │           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError (unit-tested)
 │           └── gallery-schema.ts — the list payload's zod schema, parseGalleryList, and the short-page refusal; officialNamesOf and falsePositivesAmong (unit-tested)
-└── infrastructure/              — the mechanisms: http, config, logging and storage
+└── infrastructure/              — the mechanisms: http, config, logging and storage; imports no application/, and reaches core/ only through the allow-list (below)
     ├── config/
     │   ├── config-read.ts       — the configuration schema's one home: parseConfig (strict), readConfig (tolerant), readLayeredConfig (.env over defaults, data/user.env over the app layer), the data-relative defaults, the Gallery list URL, and the User-Agent default (parses nothing at import; unit-tested)
     │   └── config.ts            — the configuration, read once: loadConfig reads both layers in one call, refuses an unusable one with the schema's ZodError, and returns the values and paths a caller hands down (unit-tested)
@@ -58,6 +58,7 @@ src/                             — the program's source root (a layout, not a 
         └── gallery-state-file.ts — the Gallery state file's read and write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
+│   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
 │   ├── interfaces/          — the command's tests
 │   │   └── cli/
 │   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the check it feeds, and the refusals (a usage error, a newer layout, an unusable configuration)
@@ -111,10 +112,28 @@ scripts/
 └── wallpaper.ts             — the one command: `run` and `check` read the first word and await that entry; a bare invocation prints the usage and exits 1
 ```
 
-The layers' edges are one-way (ADR 0026): `interfaces/` imports `application/`
-only; `application/` imports `core/` and `infrastructure/`; `core/` imports
-neither `application/` nor `infrastructure/`; and `infrastructure/` imports
-neither `application/` nor `core/`'s rules.
+The layers' edges are one-way (ADR 0026), and `tests/src/layer-boundary.test.ts`
+is their enforcement: it reads the import graph of `src/` — the relative
+`import` and `export ... from` specifiers, with each `.js` specifier mapped to
+the `.ts` file it names — and a violation names the rule, the importing file,
+the imported file and the fix away from the layer. `node:` built-ins and package
+specifiers are outside the graph, and a relative specifier that resolves to no
+file fails rather than being skipped. `application/` may import `core/` and
+`infrastructure/`; it is the only layer that may know both a rule and a
+mechanism. The four rules:
+
+1. `core/` imports neither `application/` nor `infrastructure/`.
+2. `interfaces/` imports `application/` only — no `core/`, no `infrastructure/`.
+3. `infrastructure/` imports no `application/`.
+4. `infrastructure/` → `core/` only through this exact allow-list, each edge
+   with its reason:
+   - `config/config-read.ts` → `core/app-root.ts` — the data-root default the
+     layered read needs;
+   - `storage/gallery-state-file.ts` → `core/gallery/gallery-state.ts` — the
+     Gallery state's type and version.
+
+   Any other `infrastructure/` → `core/` edge fails, so a new one must be added
+   to the allow-list with a reason rather than appear quietly.
 
 `src/core/pipeline/stage.ts` is the pipeline contract and nothing else. A stage
 is a value, `{ name, run(input, context) }`, and `RunService` links the stages in
@@ -151,11 +170,14 @@ opens a log directory by asking for a configuration.
 Tests mirror the source tree under `tests/` (`src/core/report/report.ts` →
 `tests/src/core/report/report.test.ts`); `vitest.config.ts` scopes collection to
 `tests/**/*.test.ts`, so a test file left in a source tree never runs. The one
-end-to-end seam follows the command rather than a module: it starts
-`scripts/wallpaper.ts` as a real child process, so `tests/src/interfaces/cli/`
-holds it. There is one deliberate exception to mirroring source: a test whose
-subject is a committed document rather than source follows the document, never a
-feature or a source path. It keeps the document's basename —
+test whose subject is the source root rather than a module mirrors `src/`
+itself: `tests/src/layer-boundary.test.ts` reads the graph over everything
+under it (#162). The one end-to-end seam follows the command rather than a
+module: it starts `scripts/wallpaper.ts` as a real child process, so
+`tests/src/interfaces/cli/` holds it. There is one deliberate exception to
+mirroring source: a test whose subject is a committed document rather than
+source follows the document, never a feature or a source path. It keeps the
+document's basename —
 `tests/docs/readme-styleguide.test.ts` guards `docs/readme-styleguide.md` and the
 steering file's pointer at it, `tests/docs/readme.test.ts` guards `README.md` —
 or, where the prose has its own word for the document, the repository's name for
