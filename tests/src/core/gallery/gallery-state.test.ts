@@ -132,6 +132,21 @@ describe('mergeGalleryStats', () => {
     expect(stats.mirror?.extraOnDisk).toEqual({ count: 0, files: [] })
   })
 
+  it('reads an entry whose size could not be read as missing, not as present', () => {
+    const list = listOf([1012, '1012.jpg'])
+    const { stats } = mergeGalleryStats(
+      null,
+      { list, diskFiles: [{ name: '1012.jpg', bytes: null }] },
+      'run-1',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    // The read could not stat the entry (it vanished, or it is unreadable), so
+    // the Wallpaper cannot be claimed present: the gap says missing.
+    expect(stats.mirror?.missingFromDisk).toEqual({ count: 1, files: ['1012.jpg'] })
+    expect(stats.mirror?.extraOnDisk).toEqual({ count: 0, files: [] })
+  })
+
   it('ignores a dot-prefixed temporary name on both sides of the gap', () => {
     const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'])
     const { stats } = mergeGalleryStats(

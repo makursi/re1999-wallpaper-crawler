@@ -29,7 +29,7 @@ import type { ImageAsset } from '../../core/assets/image-asset.js'
 import type { DiscoveryResult } from '../../core/discovery/discovery.js'
 import { discoverFromList } from '../../core/discovery/discovery.js'
 import { downloadBatch } from '../../core/download/download.js'
-import type { GalleryStats, MirrorFile } from '../../core/gallery/gallery-state.js'
+import type { GalleryStats } from '../../core/gallery/gallery-state.js'
 import { mergeGalleryStats, unavailableGalleryStats } from '../../core/gallery/gallery-state.js'
 import type { RunContext, Stage } from '../../core/pipeline/stage.js'
 import type { DownloadOutcome, RunMeta, RunReport } from '../../core/report/report.js'
@@ -37,6 +37,7 @@ import { buildRunReport, classifyOutcomes } from '../../core/report/report.js'
 import type { GalleryFetch } from '../../core/source/re1999/gallery-client.js'
 import { fetchGalleryList } from '../../core/source/re1999/gallery-client.js'
 import type { GalleryList } from '../../core/source/re1999/gallery-schema.js'
+import type { WallpaperFileSighting } from '../../core/wallpaper-url.js'
 import type { LoadedConfig, RunBootstrap } from '../bootstrap.js'
 
 // A caller reaches the report's type through the service it calls, so an entry
@@ -158,7 +159,8 @@ interface ReportInput {
  * persist must not cost the Run its report, so it only warns.
  *
  * This is the use-case side of the Mirror gap: it reads the directory and each
- * entry's size and hands both to the rule, which owns what "present" means.
+ * entry's size and hands both to the rule, which owns what "present" means. An
+ * entry whose size cannot be read reads absent instead of failing the report.
  */
 function refreshGalleryStats(
   context: RunContext,
@@ -178,13 +180,21 @@ function refreshGalleryStats(
   return stats
 }
 
-/** Every entry in the Mirror with its size, or none when the Mirror is not there. */
-function readMirrorFiles(imagesDir: string): MirrorFile[] {
+/**
+ * Every entry in the Mirror with its size, or none when the Mirror is not there.
+ * An entry that vanishes or cannot be read between the listing and the stat
+ * reads absent (`bytes: null`) instead of aborting the report: the Run log must
+ * keep its `run_report`.
+ */
+function readMirrorFiles(imagesDir: string): WallpaperFileSighting[] {
   if (!fs.existsSync(imagesDir)) return []
-  return fs.readdirSync(imagesDir).map(name => ({
-    name,
-    bytes: fs.statSync(path.join(imagesDir, name)).size,
-  }))
+  return fs.readdirSync(imagesDir).map(name => {
+    try {
+      return { name, bytes: fs.statSync(path.join(imagesDir, name)).size }
+    } catch {
+      return { name, bytes: null }
+    }
+  })
 }
 
 /** One warning per defect the report found, after the report is the Run's record. */

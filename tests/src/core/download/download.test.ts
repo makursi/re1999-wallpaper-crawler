@@ -156,12 +156,17 @@ describe('downloadOne', () => {
     const dir = scratch()
     fs.writeFileSync(path.join(dir, '1012.jpg'), 'already here', 'utf8')
     let calls = 0
+    const repaired: string[] = []
     const fetchImpl: DownloadFetch = async () => {
       calls++
       return new Response('bytes', { status: 200 })
     }
 
-    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
 
     expect(outcome).toEqual({
       kind: 'skipped',
@@ -169,6 +174,8 @@ describe('downloadOne', () => {
       filename: '1012.jpg',
     })
     expect(calls).toBe(0)
+    // A skip repairs nothing, so the batch's one warning would not name it.
+    expect(repaired).toEqual([])
   })
 
   it('downloads a 0-byte file instead of skipping it', async () => {
@@ -177,12 +184,19 @@ describe('downloadOne', () => {
     // the bytes are not, so the Wallpaper is not present.
     fs.writeFileSync(path.join(dir, '1012.jpg'), '')
     const { fetchImpl, calls } = scripted(200)
+    const repaired: string[] = []
 
-    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
 
     expect(calls).toHaveLength(1)
     expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: 5 })
     expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
+    // Filling the empty file is the repair the batch collects for its warning.
+    expect(repaired).toEqual(['1012.jpg'])
   })
 
   it('keys the Mirror on wallpaperNameOf, not on the Gallery id', async () => {
@@ -191,10 +205,17 @@ describe('downloadOne', () => {
     // Mirror compares file names, so the id never becomes a path.
     const asset: ImageAsset = { id: 42, url: `${CDN}/20260907/1012.jpg`, filename: '1012.jpg' }
     const { fetchImpl, calls } = scripted(200)
+    const repaired: string[] = []
 
-    const first = await downloadOne(asset, { destDir: dir, ...mechanisms(fetchImpl) })
+    const first = await downloadOne(asset, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
 
     expect(first).toMatchObject({ kind: 'ok', filename: '1012.jpg' })
+    // A first download fills no earlier file, so it is not a repair.
+    expect(repaired).toEqual([])
     // The mechanism's rename is the only creator of the final name, so the
     // directory holds that one name and no temporary sibling.
     expect(fs.readdirSync(dir)).toEqual(['1012.jpg'])

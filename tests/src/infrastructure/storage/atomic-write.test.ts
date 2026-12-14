@@ -46,10 +46,14 @@ function partialNamesIn(directory: string): string[] {
   return fs.readdirSync(directory).filter(name => name.endsWith('.part'))
 }
 
-/** The documented temporary name: `.` + final name + `.` + token + `.part`. */
+/**
+ * The temporary name's load-bearing shape only: `.` + final name + `.` + a
+ * non-empty token with no dot + `.part`. The token's exact format (today a
+ * UUID) is not pinned; what the readers depend on is the shape, not the string.
+ */
 function temporaryNamePattern(finalName: string): RegExp {
   const escaped = finalName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`^\\.${escaped}\\.[0-9a-f-]{36}\\.part$`)
+  return new RegExp(`^\\.${escaped}\\.[^.]+\\.part$`)
 }
 
 describe('writeFileAtomically', () => {
@@ -94,6 +98,30 @@ describe('writeFileAtomically', () => {
     // not conjure it, and a failure before the rename leaves no final name.
     expect(fs.existsSync(path.dirname(file))).toBe(false)
     expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('leaves an older regular file untouched when the write is rejected before the temporary file', () => {
+    const file = destination('atomic-write-older-')
+    fs.writeFileSync(file, 'older')
+
+    // A Proxy around a `Uint8Array` has the declared type but not the
+    // typed-array brand, so `fs.writeFileSync` rejects it with
+    // ERR_INVALID_ARG_TYPE before it opens the temporary file. No rename is
+    // reached, so this pins the earlier half of the guarantee: a rejected write
+    // commits nothing, and a file that was already there keeps its bytes
+    // instead of being truncated by a half payload.
+    const rejected = new Proxy(new Uint8Array(4), {}) as Uint8Array
+    let rejection: unknown
+    try {
+      writeFileAtomically(file, rejected)
+    } catch (err) {
+      rejection = err
+    }
+
+    expect(rejection).toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
+    expect(fs.readFileSync(file, 'utf8')).toBe('older')
+    // The rejection precedes the temporary write, so it leaves no `.part` either.
+    expect(partialNamesIn(path.dirname(file))).toEqual([])
   })
 
   it('cannot collide: two failed writes leave two distinct temporary names', () => {
