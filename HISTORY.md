@@ -967,36 +967,6 @@
 
 ---
 
-### 2026-12-14 — retro 落地：把评审反复抓到的三件事变成结构（会话 retro）
-
-**触因**：spec #165 的三票会话里，两轴评审抓到 3 条 Standards hard + 1 条健壮性回退；三条 hard 全是同一模式——行为改了、活文档没跟上（`CONTEXT-MAP.md` 仍说 Download 写文件、`download.ts` 的失败保证注释、`README.md` 的跳过承诺）。retro 又量到三处结构缺口：`/implement-spec` 第 4 步让实现者调用 `tdd` 技能，而 `tdd` 带 `disable-model-invocation`、不在可调用目录里；「规则层不写文件」只靠散文；CI 只在 Ubuntu 跑，而原子写的 `rename` 覆盖语义是 OS 行为。
-
-**决策**：
-
-- **活文档清单进 `CODING_STANDARDS.md`**：live-prose 面从代码散文扩到 `README.md`、`CONTEXT.md`、`CONTEXT-MAP.md`、`docs/agents/architecture.md`、save-images runbook；评审段落改为「live surface 上的任一项」。这次三条 hard 全在这张清单上。
-- **规则层写扫描进 `tests/src/layer-boundary.test.ts`**：遍历 `src/core/**/*.ts`，只匹配由 `node:fs` / `node:fs/promises` 导入绑定的写 API（namespace、named alias、`fs.promises.*`），剥注释、留行号；失败信息点名文件、行、API 与修法。`node:fs` 不在 import 图里，这是规则 1 的机械那一半。
-- **`CONTEXT-MAP` 路径测试**：`tests/docs/context-map.test.ts` 抽取 `src/`、`tests/`、`docs/`、`scripts/` 开头的 inline code 路径并断言存在；另断言提取到足量路径防止空转。它守路径，不守句子。
-- **CI 加 `windows-latest` job**：只跑 `typecheck` + `test`；Linux job 仍跑四件套。
-- **导航补两行**：`AGENTS.md` 命令表加单文件测试 `pnpm test tests/src/...`（本机 330ms）；Prerequisites 加 worktree 配方（`git worktree add` + `node_modules` junction）。后者不是 2026-11-02 否决过的 `pnpm worktree` 命令，只是把每个实现者都要手写的同一条命令写下来。
-- **仓库外 skill 指针**（无法门禁）：`implement-spec` 的 `tdd` 改为读 `../tdd/SKILL.md`（`tdd` 仍只由用户显式调用）；`pr` 的 `GLOSSARY.md` 改为「仓库的领域文档（GLOSSARY.md / CONTEXT.md / 等价物）」。
-
-**验证**：
-
-- 四件套：`pnpm fmt:check`（68 files）、`pnpm lint` 0 warning 0 error（59 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 248 tests**（新增 4：写扫描 2、CONTEXT-MAP 2）。
-- 写扫描先红后绿：临时在 `src/core/run-log-file.ts` 调 `fs.writeFileSync`，测试报 `src/core/run-log-file.ts:83 calls writeFileSync(...)`；删掉后转绿。
-- CONTEXT-MAP 测试先红后绿：临时加一条 `src/core/does-not-exist.ts`，测试点名它；删掉后转绿。
-- CI：Linux job 四件套 + Windows job typecheck/test 在本 PR 上验证。
-- **没有做的**：仓库外两处 skill 没有版本库门禁，只能靠这条记录与下次 `/implement-spec` 的日志验证。
-
-**教训**：
-
-- **评审反复抓到的同一类，通常是规则没写全，不是读者不仔细。** live-prose 规则少列了文档集合，实现者就把「代码散文」当全集；把集合写出来，比每轮提醒便宜。
-- **不可测的规则和不可查的规则是两件事。** 「句子是否仍然为真」只能靠 judgement；「规则层是否写文件」可以扫描源码。前者留在 CODING_STANDARDS，后者变成测试。
-- **技能指针要按调用方式写。** `disable-model-invocation` 的技能不能被 `Skill(tdd)` 调用；指针要么改成文件路径，要么去掉标志，不能含混。
-- **平台假设要有平台 CI。** 原子写的核心承诺是 rename 覆盖；只在 Ubuntu 跑门禁，就等于让 Windows 那一半承诺靠本地手测。
-
----
-
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |
