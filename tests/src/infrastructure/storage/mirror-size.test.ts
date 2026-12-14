@@ -42,4 +42,20 @@ describe('the Mirror size the summary prints', () => {
 
     expect(mirrorSizeBytes(images, isWallpaperFile)).toBe(15)
   })
+
+  it('does not count a partial file an interrupted write left behind', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-size-'))
+    roots.push(root)
+    const images = path.join(root, 'images')
+    fs.mkdirSync(images)
+    fs.writeFileSync(path.join(images, '1001_crimson.jpg'), '0123456789')
+    // The atomic write's temporary name: dot prefix, unique token, `.part`
+    // suffix. The `.part` extension is what keeps it out of this total.
+    fs.writeFileSync(
+      path.join(images, '.1002_seraph.jpg.3f9c5a10-2b3c-4d5e-8f90-123456789abc.part'),
+      'half a file',
+    )
+
+    expect(mirrorSizeBytes(images, isWallpaperFile)).toBe(10)
+  })
 })

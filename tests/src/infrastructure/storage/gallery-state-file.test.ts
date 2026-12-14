@@ -44,6 +44,25 @@ describe('readGalleryState / writeGalleryState', () => {
     expect(readGalleryState(file)).toEqual(state)
   })
 
+  it('replaces an existing state file and leaves no temporary file beside it', () => {
+    const file = stateFile()
+    writeGalleryState(file, state)
+    const replaced: GalleryState = {
+      ...state,
+      ids: [1011, 1012, 1013],
+      updatedAt: '2026-12-14T00:00:00.000Z',
+      runId: 'run-2',
+    }
+
+    writeGalleryState(file, replaced)
+
+    // The second write replaced the first through the atomic mechanism: the
+    // state reads back as the newer record, and the directory holds the state
+    // file alone (a success consumes its temporary name).
+    expect(readGalleryState(file)).toEqual(replaced)
+    expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)])
+  })
+
   it('treats a missing file as "no record yet"', () => {
     expect(readGalleryState(stateFile())).toBeNull()
   })

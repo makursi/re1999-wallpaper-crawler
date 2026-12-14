@@ -209,6 +209,15 @@ and never deletes; moving or removing it is the owner's act
 (docs/adr/0019, docs/adr/0025).
 _Avoid_: storage, workspace, user folder
 
+**Partial file**:
+A file a write did not finish. It never carries a Wallpaper's name: an atomic
+write goes to a hidden temporary sibling named `.<final name>.<unique token>.part`
+and reaches the final name only through a rename, so a partial file waits under
+that temporary name, invisible to the Mirror's file list and size, for the owner
+to remove. The program never deletes it.
+_Avoid_: temp file, incomplete file, .part file (the suffix is one property of the
+name, not the term)
+
 ## Architecture
 
 ### The Gallery list is Discovery (the core principle)
