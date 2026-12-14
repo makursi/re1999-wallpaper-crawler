@@ -59,14 +59,14 @@ The proof is the state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm wallpaper check`** (exit 0 for
 `clean`/`explained`, 1 for `defect`): the Run log carries a `run_report`, the
 Gallery state carries that report's `runId`, and the report's claimed new files
-are on disk. A Run log that stops before its `run_report` is a defect in the
+are on disk and non-empty. A Run log that stops before its `run_report` is a defect in the
 log, not evidence the Run failed — read `data/images/.gallery-state.json` first, as
 the missing-report trap below says, which separates "finished, log lost" from
 "never got there".
 
 _Done when a `run_report` is in the Run log, the Gallery state carries the same
-`runId`, and the claimed new files are on disk — `pnpm wallpaper check` answers all
-three, and the process exit code is not the proof either way._
+`runId`, and the claimed new files are on disk and non-empty — `pnpm wallpaper check`
+answers all three, and the process exit code is not the proof either way._
 
 **Verify — the Run report.** One command reads the newest Run log and prints the
 Run's verdict, `pnpm wallpaper check`, passing the report's defect block through
@@ -111,7 +111,9 @@ Judge the report block by block:
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
   `download.rescueRate` = 403s rescued by retry, `download.failed`,
-  `download.statusHistogram`, `download.failureGroups`.
+  `download.statusHistogram`, `download.failureGroups`. An entry that was an
+  empty file before this Run appears as `ok`, not `skipped`, and the Run log
+  carries one untracked warning naming the files it repaired (#172).
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -126,7 +128,9 @@ Judge the report block by block:
   - `gallery.mirror` — the list against `data/images/`: `missingFromDisk`
     (`count`/`files`: Wallpapers we do not have) and `extraOnDisk`
     (`count`/`files`: files the list does not contain). Both 0 means the copy
-    matches; `null` means it could not be checked.
+    matches; `null` means it could not be checked. Presence means a complete
+    file: a 0-byte file is missing, and a 0-byte file the list does not name is
+    not extra (#172).
 - **Site assets**: `siteAssets` left the report in #161, so a new report has no
   such key; only a log written before it carries `siteAssets.count` /
   `siteAssets.urls`, always `{0, []}` since #76 because nothing captures a URL to
@@ -152,15 +156,17 @@ Reading traps — the numbers that get misread:
 
 - A re-scrape where every file already exists reports `download.successRate: 0`
   with everything skipped and 0 failed — that is **by design** (ok / (ok+failed),
-  Content-hash skip), not a failure.
+  Content-hash skip), not a failure. "Already exists" means complete: a 0-byte
+  file is downloaded again and counted as `ok`.
 - `gallery.newSinceLastRun: null` is not "nothing new": it means no previous
   record existed (or the list was unavailable). Only `0` means the site added
   nothing.
 - `mirrorGap: null` means **not checked** (the list was unavailable), not
   "clean"; `mirrorGap: { missing: 0, extra: 0 }` is the clean reading.
-  `missing` = official entries with no local file; `extra` = local files the
-  list does not contain (retired art, or junk the old filter let through).
-  `defects.siteAssetFalsePositive: null` reads the same way.
+  `missing` = official entries with no complete local file (a 0-byte file counts
+  as missing); `extra` = complete local files the list does not contain (retired
+  art, or junk the old filter let through). `defects.siteAssetFalsePositive:
+  null` reads the same way.
 - `combinedCount` below `gallery.officialTotal` is **not** expected any more. It
   can only be lower if the list carried duplicate URLs (the URL set is
   deduplicated) — otherwise the two counts match, and a mismatch means the list

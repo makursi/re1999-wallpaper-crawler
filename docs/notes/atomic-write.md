@@ -49,20 +49,26 @@ write.
   repository already deferred it once on the same reasoning (ADR 0007's rejected
   `fsync: true`).
 - **"On disk" gets one meaning** (#172). A Wallpaper counts as present when the
-  Mirror holds its name *and* the file is non-empty. One predicate owns it, and
-  the content-hash skip, the Mirror gap and the check command's file probe call
-  it. An empty file is therefore re-downloaded on the next Run instead of being
-  stepped over. Consequence, deliberate: a 0-byte file the Gallery list does not
-  name is no longer an `extraOnDisk` defect — it is not a Wallpaper, and a defect
-  line about it would be noise. An empty body from the server is still written as
-  an empty file and still reported through the existing `emptyFiles` defect and
-  its metric pair: the write completed, the payload was bad.
+  Mirror holds its name *and* the file is non-empty. One predicate owns it —
+  `isPresentWallpaperFile` in `src/core/wallpaper-url.ts`, next to the
+  Wallpaper-file name test — and the content-hash skip, the Mirror gap and the
+  check command's file probe call it. The Mirror gap's snapshot carries each
+  entry's name and byte count, so the rule module decides presence while the use
+  case only reads a directory and its entries' sizes. An empty file is
+  therefore re-downloaded on the next Run instead of being stepped over.
+  Consequence, deliberate: a 0-byte file the Gallery list does not name is no
+  longer an `extraOnDisk` defect — it is not a Wallpaper, and a defect line about
+  it would be noise. An empty body from the server is still written as an empty
+  file and still reported through the existing `emptyFiles` defect and its metric
+  pair: the write completed, the payload was bad.
 - **The report's shape does not change.** No new key and no new defect class for
   a repair. The repaired entry appears as an `ok` outcome where it used to be
   `skipped`, and the Run logs one console warning naming the repaired files — a
   Run-log record with no `type`, so it is in the audit trail and outside the
-  `run_report` contract. By the time the report is built, the Mirror is clean
-  again; a repair is not a defect of the Run that performs it.
+  `run_report` contract. The warning is the download batch's, emitted once per
+  Run after its last batch, and it names every file the batch filled. By the time
+  the report is built, the Mirror is clean again; a repair is not a defect of the
+  Run that performs it.
 - **The layer clause is true by construction** (#171). After the write moved out
   of Download, no module in the rules layer writes a file, and the layered ADR's
   clause stopped being aspirational. The layer import test cannot see this — a

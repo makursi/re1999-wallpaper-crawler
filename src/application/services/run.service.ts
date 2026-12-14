@@ -7,7 +7,7 @@
 //   1. Discovery — ask the site's own Gallery list and turn it into the Run's
 //      `ImageAsset` set (the request is the Run's Discovery, ADR 0018).
 //   2. Download — parallel batches into the Mirror, with the content-hash skip
-//      and the 403 retry unchanged.
+//      (a complete file only) and the 403 retry.
 //   3. Report — the Gallery state refresh, the report itself and one warning
 //      per defect it found.
 //
@@ -21,6 +21,7 @@
 // fact — is the storage mechanism's, asked for by the entry after the Run.
 
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 import type { Logger } from 'pino'
 
@@ -28,7 +29,7 @@ import type { ImageAsset } from '../../core/assets/image-asset.js'
 import type { DiscoveryResult } from '../../core/discovery/discovery.js'
 import { discoverFromList } from '../../core/discovery/discovery.js'
 import { downloadBatch } from '../../core/download/download.js'
-import type { GalleryStats } from '../../core/gallery/gallery-state.js'
+import type { GalleryStats, MirrorFile } from '../../core/gallery/gallery-state.js'
 import { mergeGalleryStats, unavailableGalleryStats } from '../../core/gallery/gallery-state.js'
 import type { RunContext, Stage } from '../../core/pipeline/stage.js'
 import type { DownloadOutcome, RunMeta, RunReport } from '../../core/report/report.js'
@@ -155,6 +156,9 @@ interface ReportInput {
  * Refresh the cross-run gallery state from the official list: what is new since
  * the previous Run, and how the mirror compares to the list. A failure to
  * persist must not cost the Run its report, so it only warns.
+ *
+ * This is the use-case side of the Mirror gap: it reads the directory and each
+ * entry's size and hands both to the rule, which owns what "present" means.
  */
 function refreshGalleryStats(
   context: RunContext,
@@ -164,7 +168,7 @@ function refreshGalleryStats(
   const previous = context.galleryState.read()
   if (list === null) return unavailableGalleryStats(previous)
 
-  const diskFiles = fs.existsSync(context.imagesDir) ? fs.readdirSync(context.imagesDir) : []
+  const diskFiles = readMirrorFiles(context.imagesDir)
   const { state, stats } = mergeGalleryStats(previous, { list, diskFiles }, context.meta.runId, at)
   try {
     context.galleryState.write(state)
@@ -172,6 +176,15 @@ function refreshGalleryStats(
     context.logger.warn({ err: errorMessage(err) }, 'failed to persist gallery state')
   }
   return stats
+}
+
+/** Every entry in the Mirror with its size, or none when the Mirror is not there. */
+function readMirrorFiles(imagesDir: string): MirrorFile[] {
+  if (!fs.existsSync(imagesDir)) return []
+  return fs.readdirSync(imagesDir).map(name => ({
+    name,
+    bytes: fs.statSync(path.join(imagesDir, name)).size,
+  }))
 }
 
 /** One warning per defect the report found, after the report is the Run's record. */

@@ -328,6 +328,60 @@ describe('the wallpaper command as a real process', () => {
     expect(check.output).toContain(`Run id : ${report.runId}`)
   }, 120_000)
 
+  it('repairs an empty Wallpaper file instead of skipping it, and says so once', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-repair-')
+    // The owner's Mirror from an earlier Run: one Wallpaper's final name exists
+    // but holds no bytes — the shape a killed write or an empty response leaves.
+    const imagesDir = path.join(dataRoot, 'images')
+    const repairedName = wallpaperNameOf(WALLPAPERS[0].path)
+    fs.mkdirSync(imagesDir, { recursive: true })
+    fs.writeFileSync(path.join(imagesDir, repairedName), '')
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    if (outcome.code !== 0) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+    if (report === null) {
+      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+    }
+
+    // The empty file was downloaded rather than stepped over: it is an `ok`
+    // outcome where the skip used to report `skipped`, and the repaired Mirror
+    // is clean by the time the report is written.
+    expect(report.download).toMatchObject({ total: 2, ok: 2, skipped: 0, failed: 0 })
+    expect(report.defects).toMatchObject({ mirrorGap: { missing: 0, extra: 0 } })
+    expect(report.defects.emptyFiles).toEqual([])
+
+    // The repair is visible: exactly one untracked warning (no `type`) names
+    // the file it replaced.
+    const repairedWarnings = readJsonLines(logFile).filter(record => record.repaired !== undefined)
+    expect(repairedWarnings).toHaveLength(1)
+    expect(repairedWarnings[0].msg).toContain(repairedName)
+    // No `type`: the warning is in the audit trail, outside the report contract.
+    expect(repairedWarnings[0]).not.toHaveProperty('type')
+
+    // The Mirror now holds the stub's bytes under that name, and the atomic
+    // write left no temporary sibling.
+    expect(fs.readFileSync(path.join(imagesDir, repairedName), 'utf8')).toBe(WALLPAPERS[0].bytes)
+    expect(fs.readdirSync(imagesDir).filter(name => name.endsWith('.part'))).toEqual([])
+    expect(stub.requests).toContain(`GET ${WALLPAPERS[0].path}`)
+  }, 120_000)
+
   it('refuses a newer data layout with a Chinese refusal and a non-zero exit', async () => {
     const { appRoot, dataRoot, install } = installation('run-entry-refusal-')
     // A layout one version ahead of this program: the data belongs to a newer

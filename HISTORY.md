@@ -929,7 +929,7 @@
 
 ### 2026-12-14 — 写入变成原子的：一个机制保护两个状态文件（spec #165 / 票 #170–#172）
 
-**触因**：Mirror 的承诺是「1095 个壁纸文件、2.2 GB 的本地副本」，而它只在每次写入都完成时成立。下载的字节原来直接落在壁纸的最终名上：磁盘写满、进程被杀、机器在批次中途关机，都会在真名字下留一个短文件，而三个读者都相信这个名字——Content-hash skip 永远跳过它，Mirror gap 把它算作存在，`emptyFiles` 只抓同一轮里的 0 字节。另外两个非日志写入同形不同伤：半写的 Gallery state 被读成「还没有可用记录」，Run 把自己当首轮、丢掉 new-since-last-Run 基线；半写的 layout 标记被读成非法，程序拒绝启动，等人手工修一个九字节文件。#165 因此把「壁纸文件的最终名意味着下载已完成」立为不变式；本迭代先落地下半截——一个原子写机制、它保护的两个状态文件，以及接收它的 Download（#170–#171），三个读者共用一个「存在」定义的部分留给 #172。
+**触因**：Mirror 的承诺是「1095 个壁纸文件、2.2 GB 的本地副本」，而它只在每次写入都完成时成立。下载的字节原来直接落在壁纸的最终名上：磁盘写满、进程被杀、机器在批次中途关机，都会在真名字下留一个短文件，而三个读者都相信这个名字——Content-hash skip 永远跳过它，Mirror gap 把它算作存在，`emptyFiles` 只抓同一轮里的 0 字节。另外两个非日志写入同形不同伤：半写的 Gallery state 被读成「还没有可用记录」，Run 把自己当首轮、丢掉 new-since-last-Run 基线；半写的 layout 标记被读成非法，程序拒绝启动，等人手工修一个九字节文件。#165 因此把「壁纸文件的最终名意味着下载已完成」立为不变式；本迭代落地全部三块——一个原子写机制、它保护的两个状态文件、接收它的 Download，以及三个读者共用的「存在」定义（#170–#172）。
 
 **决策**：
 
@@ -937,9 +937,10 @@
 - **临时名 `.` + 最终名 + `.` + 随机 UUID + `.part`，三条性质都是决定**。前导点让 Mirror 的文件清单忽略它；`.part` 让壁纸文件判据（按扩展名）忽略它，因而不进 Mirror 总量；唯一 token 让两个并发 Run 不会复用同一个临时文件、把对方的半截文件 rename 到位。改动任一条，下一次中断的 Run 就会报出假的 Mirror 缺口、假的 Mirror 大小，或一个损坏的文件。
 - **不 fsync**。本类故障是进程内没写完的写（被杀、磁盘满、抛错），同步写 + rename 已覆盖；断电是另一种故障模式，一千个文件各付一次 flush 不值这个价，且 ADR 0007 已用同一理由否决过 `fsync: true`。
 - **失败不提交，临时文件留在原地**。程序永不删除；半截文件归 owner 处理，三条性质保证它不进入 Mirror 的算术。
-- **Download 改用注入的写**（#171）。`downloadBatch` / `downloadOne` / `downloadFile` 的输入各收成一个对象（batch 是 `{ assets, destDir, batchSize, site, logger, fetchImpl, writeFile }`，逐层收窄到机制三件套），写函数由组合根绑定 `writeFileAtomically`，经 `RunBootstrap` → `RunContext` → `RunService` 下发；`src/core/download/download.ts` 此后没有任何写文件的调用，只保留 `existsSync` / `statSync` 两个读，规则层因此没有任何模块自己写文件。`CONTEXT.md` 的 `Content-hash skip` 补上它依赖的前提：最终名只由 rename 创建，所以同名即同内容。
-- **范围**：#170 切两个状态文件，#171 切 Download 的写；Run 日志的同步写不动（ADR 0007）；迁移用的目录 rename 不经过本机制（它是目录不是载荷）；不加 report 键、不加 defect、不删任何临时文件。#172 的「存在」判据与 0 字节修复尚未落地。
-- **记录**：`docs/notes/atomic-write.md` 写问题、已定、开放与被否决（点名 2026-10-20 / #51 的「固定名副本 + 原子写」旧否决，并解释为什么那个理由不迁移到并发批写 2 GB Mirror 的场景，同时记下 fsync 与临时文件清理为否决、图像 magic-byte 校验为开放）；`CONTEXT.md` 的 Data 段加 `Partial file`；`docs/agents/architecture.md` 加模块行与测试行。不加 ADR。
+- **Download 改用注入的写**（#171）。`downloadBatch` / `downloadOne` / `downloadFile` 的输入各收成一个对象（batch 是 `{ assets, destDir, batchSize, site, logger, fetchImpl, writeFile }`，逐层收窄到机制三件套），写函数由组合根绑定 `writeFileAtomically`，经 `RunBootstrap` → `RunContext` → `RunService` 下发；`src/core/download/download.ts` 此后没有任何写文件的调用，只保留 `statSync` 两个读（skip 前的大小、写后的字节数），规则层因此没有任何模块自己写文件。`CONTEXT.md` 的 `Content-hash skip` 补上它依赖的前提：最终名只由 rename 创建，所以同名即同内容。
+- **「存在」只有一个定义**（#172）。壁纸文件算「存在」，当且仅当 Mirror 持有它的名字且文件非空。判据 `isPresentWallpaperFile` 落在 `src/core/wallpaper-url.ts`（纯模块，不 import fs），三个读者都调它：Content-hash skip 不再用 `existsSync`，0 字节文件会被重新下载而不是永久跳过；Mirror gap 的 `GallerySnapshot` 输入改成每个目录项的 `{ name, bytes }`，规则模块判存在、用例只读目录与每一项的大小；check 命令的 file probe 也改用它，不再复写 `size > 0`。0 字节文件读作 missing；列表未命名的 0 字节文件不再算 `extraOnDisk`；点号前缀的临时文件在缺口两侧都被忽略。修复的条目报成 `ok` 而非 `skipped`，Run 在下载批次结束时打一条无 `type` 的 warn 点名被修复的文件——它在 Run log 的审计链里、在 `run_report` 契约之外；不加 report 键、不加 defect 类、`emptyFiles` 含义不变（服务端空 body 仍写成空文件、仍报该缺陷）。
+- **范围**：#170 切两个状态文件，#171 切 Download 的写，#172 让三个读者共用一个「存在」判据并把 0 字节文件重新下载；Run 日志的同步写不动（ADR 0007）；迁移用的目录 rename 不经过本机制（它是目录不是载荷）；不加 report 键、不加 defect、不删任何临时文件。
+- **记录**：`docs/notes/atomic-write.md` 写问题、已定、开放与被否决（点名 2026-10-20 / #51 的「固定名副本 + 原子写」旧否决，并解释为什么那个理由不迁移到并发批写 2 GB Mirror 的场景，同时记下 fsync 与临时文件清理为否决、图像 magic-byte 校验为开放；#172 补上判据落点与「修复告警由下载批次发一次」）；`CONTEXT.md` 的 Data 段加 `Partial file` 与 `Complete file`，`Mirror` / `Mirror gap` / `Content-hash skip` / `Download` 的实时语句改成「完整文件」的读法；`docs/agents/architecture.md` 加模块行与测试行；runbook 的缺口与重跑读法同步。不加 ADR。
 
 **验证**：
 
@@ -947,6 +948,8 @@
 - 四件套：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 234 tests**（基线 26 / 225，新增 9 条）。
 - #171 先红后绿：失败路径测试先对着旧签名跑，多传的写函数被忽略、文件照常落盘、outcome 仍是 `ok`，失败行 `AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`；改成注入后同一测试转绿，「写函数收到的最终路径与字节」与「目录里没有最终名」「成功下载后目录里只有最终名」都有断言。
 - 四件套（#171 后）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 235 tests**（#170 后 27 / 234，新增 1 条）。
+- #172 先红后绿：end-to-end 修复用例先对着旧代码跑，预置的 0 字节文件被 skip、报告是 `{ total: 2, ok: 1, skipped: 1 }`，失败行 `AssertionError: expected { total: 2, ok: 1, skipped: 1, …(13) } to match object { total: 2, ok: 2, skipped: +0, …(1) }`；单元层同时先红：0 字节 `downloadOne` 仍然 `skipped`（`expected [] to have a length of 1 but got +0`）、批量没有修复告警（`expected [ 'skipped', 'skipped' ] to deeply equal [ 'ok', 'skipped' ]`）、镜像缺口把 0 字节算作存在与 `extra`。实现后同一组转绿；e2e 断言文件持有 stub 的字节、目录里没有 `.part`、报告 `{ total: 2, ok: 2, skipped: 0, failed: 0 }`、`mirrorGap { missing: 0, extra: 0 }`、`emptyFiles: []`，且 Run log 里恰有一条无 `type` 的修复告警点名该文件。
+- 四件套（#172 后）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 242 tests**（#171 后 27 / 235，新增 7 条）。
 - 临时名三条性质从 Mirror 一侧也有断言：一次真实失败的写留下的 `.<name>.<uuid>.part` 不进 `mergeGalleryStats` 的缺口、不被 `isWallpaperFile` 认作壁纸、不进 `mirrorSizeBytes` 的总量；两次失败写留下两个不同的名字，形状符合文档。
 - 现有 Mirror（1095 files / 2.2 GB）没有小于 400 KB 的文件，也没有 0 字节文件，所以这次修复不纠正任何现存损坏；它改变的是下一次中断的 Run 会留下什么。
 
@@ -958,6 +961,8 @@
 - **失败路径只能用真文件系统证明。** ESM 的 `node:fs` 命名空间不能 spy，所以用目录占据最终名、用缺失目录造真实失败；这样「最终名未动」「临时文件留在原地」都是可观察事实，而不是对 mock 的断言。
 - **注入一个机制，也是给它的失败路径开一个测试口。** 旧签名多传的写函数会被静默忽略，文件照常落盘、outcome 还是 `ok`；把写收进分组对象的 `writeFile` 后，一个抛错的假写就能证明「failed + 最终名不存在」，不必伪造磁盘满。
 - **模块头是契约，写移走就要同 PR 改。** `download.ts` 的头、`atomic-write.ts` 里「Download 仍待接入」、架构树的三行和 `CONTEXT.md` 的 Download 词条都在同一次提交里才没有留下假话；规则层那句「不写文件」也只有在写真的移走之后才能写进文档。
+- **「存在」是一个判断，不是一次 `existsSync`。** 三个读者各自回答同一个问题，就会在同一份磁盘上给出不同答案：0 字节文件被 skip 永久保护、被缺口算作存在，而 probe 说没有。把判断收进一个纯函数后，三个调用点只剩「怎么读大小」的差别。
+- **修复要留痕，但不必改报告。** 把修复做成 `ok` 加一条无 `type` 的 warn，既让 owner 看见，又让 `run_report` 的契约和历史读取器原样工作；新增一个 report 键会把「修一次写」变成「改一次读者契约」。
 
 ---
 

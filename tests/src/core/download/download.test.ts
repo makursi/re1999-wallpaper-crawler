@@ -18,6 +18,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { pino } from 'pino'
+import type { Logger } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ImageAsset } from '../../../../src/core/assets/image-asset.js'
@@ -81,6 +82,23 @@ function scripted(...statuses: number[]): { fetchImpl: DownloadFetch; calls: Cal
  */
 function mechanisms(fetchImpl: DownloadFetch): DownloadMechanisms {
   return { site: SITE, fetchImpl, writeFile: writeFileAtomically }
+}
+
+/**
+ * A real pino logger whose JSONL records are captured instead of printed, so a
+ * test can assert on the warning a repair writes without a Run log on disk.
+ */
+function capturingLogger(): { logger: Logger; records: Record<string, unknown>[] } {
+  const records: Record<string, unknown>[] = []
+  const logger = pino(
+    { level: 'warn' },
+    {
+      write(line: string) {
+        records.push(JSON.parse(line))
+      },
+    },
+  )
+  return { logger, records }
 }
 
 describe('downloadFile', () => {
@@ -151,6 +169,20 @@ describe('downloadOne', () => {
       filename: '1012.jpg',
     })
     expect(calls).toBe(0)
+  })
+
+  it('downloads a 0-byte file instead of skipping it', async () => {
+    const dir = scratch()
+    // The shape an empty response or a killed write leaves: the name is there,
+    // the bytes are not, so the Wallpaper is not present.
+    fs.writeFileSync(path.join(dir, '1012.jpg'), '')
+    const { fetchImpl, calls } = scripted(200)
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(calls).toHaveLength(1)
+    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: 5 })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
   })
 
   it('keys the Mirror on wallpaperNameOf, not on the Gallery id', async () => {
@@ -229,6 +261,31 @@ describe('downloadOne', () => {
 
 describe('downloadBatch', () => {
   const logger = pino({ level: 'silent' })
+
+  it('logs exactly one warning naming the empty files it repaired', async () => {
+    const dir = scratch()
+    fs.writeFileSync(path.join(dir, '1012.jpg'), '')
+    fs.writeFileSync(path.join(dir, '1011.jpg'), 'complete')
+    const { fetchImpl } = scripted(200, 200)
+    const { logger: capture, records } = capturingLogger()
+
+    const outcomes = await downloadBatch({
+      assets: [ASSET, { id: 1002, url: `${CDN}/20260907/1011.jpg`, filename: '1011.jpg' }],
+      destDir: dir,
+      batchSize: 2,
+      site: SITE,
+      logger: capture,
+      fetchImpl,
+      writeFile: writeFileAtomically,
+    })
+
+    // The empty file was fetched (ok); the complete one was skipped and is not
+    // named as repaired.
+    expect(outcomes.map(outcome => outcome.kind)).toEqual(['ok', 'skipped'])
+    expect(records).toHaveLength(1)
+    expect(records[0].repaired).toEqual(['1012.jpg'])
+    expect(records[0].msg).toContain('1012.jpg')
+  })
 
   it('keeps going after a failure and classifies each outcome', async () => {
     const dir = scratch()
