@@ -21,14 +21,6 @@ links are broken, not the worktree — the junction only exposes what the parent
 owns — so run `pnpm install --frozen-lockfile --force` in the parent checkout
 and leave the worktree alone.
 
-To make one, branch from the integration branch and junction the parent's
-`node_modules`:
-
-```powershell
-git worktree add <path> -b <branch> <integration-branch>
-New-Item -ItemType Junction -Path <path>\node_modules -Target <repo>\node_modules
-```
-
 A source Run needs one line in `.env` — `BASE_ORIGIN=https://re.bluepoch.com` —
 and a missing or unusable configuration fails before the Run starts:
 `src/application/bootstrap.ts` reads the two layers once, and refuses before
@@ -44,7 +36,6 @@ the change is held to.
 | Scrape wallpapers | `pnpm wallpaper run` (`tsx scripts/wallpaper.ts run`) |
 | Check the newest Run | `pnpm wallpaper check` (`tsx scripts/wallpaper.ts check`) |
 | Tests | `pnpm test` (`vitest run`) |
-| One test file | `pnpm test tests/src/...` (vitest filters by path) |
 | Typecheck | `pnpm typecheck` (`tsc --noEmit`) |
 | Lint | `pnpm lint` (`oxlint --type-aware .`) |
 | Format | `pnpm fmt` / `pnpm fmt:check` (`oxfmt`) |
@@ -56,10 +47,9 @@ Three facts about working in this shell, not project commands:
 - **Search the tree** with the harness's grep tool, or `git grep -n <pattern>` in this shell: `rg` is not installed on this machine, and PowerShell has no `grep`
 
 CI (`.github/workflows/ci.yml`) runs `fmt:check`, `lint`, `typecheck` and `test`
-on every PR and on pushes to `main`, and runs `typecheck` and `test` again on
-`windows-latest`; there is nothing else to compile. The page bundle, the build
-and the boot check it used to run went with the Console (#143–#148).
-`.github/workflows/autofix.yml` runs `pnpm lint:fix && pnpm fmt` on
+on every PR and on pushes to `main`; there is nothing else to compile. The page
+bundle, the build and the boot check it used to run went with the Console
+(#143–#148). `.github/workflows/autofix.yml` runs `pnpm lint:fix && pnpm fmt` on
 PRs and commits the result back to the branch, so a PR does not have to be
 formatted by hand — it needs the
 [autofix.ci App](https://github.com/apps/autofix-ci) installed on the repo.

@@ -61,7 +61,7 @@ src/                             — the program's source root (a layout, not a 
         └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
-│   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list, plus the src/core/ write scan; the enforcement of ADR 0026 (#162)
+│   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
 │   ├── interfaces/          — the command's tests
 │   │   └── cli/
 │   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), the check it feeds, and the refusals (a usage error, a newer layout, an unusable configuration)
@@ -103,7 +103,6 @@ tests/                       — mirrors the sources it tests
 │           └── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
 └── docs/                    — the tests whose subject is a committed document, not source
     ├── adr-index.test.ts    — every ADR in docs/adr/ has an index line, and every line names one (#109)
-    ├── context-map.test.ts  — every repository path CONTEXT-MAP.md names resolves, so the map cannot outlive a module move (retro, 2026-12-14)
     ├── readme-styleguide.test.ts — the README style guide is committed and the steering file points at it (#125)
     ├── readme.test.ts       — the product document's facts and the licence agreement (#121, #150)
     └── steering-file.test.ts — the two pointers AGENTS.md must keep, at docs/agents/architecture.md and CODING_STANDARDS.md, resolve, and its size stays inside its budget (#134, #135)
@@ -123,14 +122,11 @@ is their enforcement: it reads the import graph of `src/` — the relative
 the `.ts` file it names — and a violation names the rule, the importing file,
 the imported file and the fix away from the layer. `node:` built-ins and package
 specifiers are outside the graph, and a relative specifier that resolves to no
-file fails rather than being skipped. The same test scans `src/core/` for
-file-write calls, so the other half of rule 1 — a rule module writes no file of
-its own accord — is checked rather than remembered. `application/` may import
-`core/` and `infrastructure/`; it is the only layer that may know both a rule and
-a mechanism. The four rules:
+file fails rather than being skipped. `application/` may import `core/` and
+`infrastructure/`; it is the only layer that may know both a rule and a
+mechanism. The four rules:
 
-1. `core/` imports neither `application/` nor `infrastructure/`, and writes no
-   file of its own accord.
+1. `core/` imports neither `application/` nor `infrastructure/`.
 2. `interfaces/` imports `application/` only — no `core/`, no `infrastructure/`.
 3. `infrastructure/` imports no `application/`.
 4. `infrastructure/` → `core/` only through this exact allow-list, each edge
