@@ -183,6 +183,24 @@ describe('ensureDataLayout', () => {
     })
   })
 
+  it('writes the marker through the atomic write, leaving no temporary file beside it', () => {
+    const { appRoot, dataRoot } = installation('data-layout-marker-atomic-')
+
+    const result = ensureDataLayout({ appRoot, dataRoot })
+
+    expect(result).toMatchObject({ ok: true })
+    if (!result.ok) throw new Error(result.refusal.message)
+    expect(result.ready.markerWritten).toBe(true)
+    const marker = path.join(dataRoot, 'layout.json')
+    expect(readDataLayoutMarker(marker)).toEqual({ kind: 'version', version: DATA_LAYOUT_VERSION })
+    expect(fs.readFileSync(marker, 'utf8')).toBe(
+      `${JSON.stringify({ version: DATA_LAYOUT_VERSION }, null, 2)}\n`,
+    )
+    // The marker's write is atomic: no `.layout.json.<token>.part` survives a
+    // successful start, so the data root holds only the marker.
+    expect(fs.readdirSync(dataRoot)).toEqual(['layout.json'])
+  })
+
   it('moves a legacy checkout’s images and logs by rename, leaving its Console cache alone', () => {
     const { appRoot, dataRoot } = installation('data-layout-legacy-')
     write(path.join(appRoot, 'images', '1013_hash.jpg'), 'wallpaper')

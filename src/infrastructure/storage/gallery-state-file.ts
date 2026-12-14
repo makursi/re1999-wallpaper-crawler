@@ -9,6 +9,10 @@
 // one written by a superseded version all mean "no usable record yet", and the
 // Run becomes a first Run. That tolerance is the mechanism's, so the rule module
 // never opens a file and can be imported without a data directory.
+//
+// The write goes through the atomic-write mechanism: a partial state file never
+// reaches the final name, so it cannot read as "no record yet" and cost the Run
+// its new-since-the-last-Run baseline.
 
 import * as fs from 'node:fs'
 
@@ -16,6 +20,7 @@ import { z } from 'zod'
 
 import type { GalleryState } from '../../core/gallery/gallery-state.js'
 import { GALLERY_STATE_VERSION } from '../../core/gallery/gallery-state.js'
+import { writeFileAtomically } from './atomic-write.js'
 
 const stateSchema = z.object({
   version: z.literal(GALLERY_STATE_VERSION),
@@ -39,5 +44,5 @@ export function readGalleryState(file: string): GalleryState | null {
 
 /** Write one state record; the caller owns the directory and its errors. */
 export function writeGalleryState(file: string, state: GalleryState): void {
-  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  writeFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`)
 }
