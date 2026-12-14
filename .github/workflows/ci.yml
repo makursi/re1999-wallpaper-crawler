@@ -53,3 +53,23 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  # The program is developed on Windows, and the atomic write's replace-on-rename
+  # is OS-specific. The Linux job runs the whole gate; this one re-checks the
+  # platform the owner runs without paying for lint and format twice.
+  windows:
+    name: types and tests (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/setup@v2
+        with:
+          runtime: node@24
+          cache: true
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test

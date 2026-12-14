@@ -17,10 +17,17 @@
 // source text. It is proved by being broken once — a deliberately wrong import
 // turns it red — because a check that has only ever been green has not run.
 //
+// The import graph cannot see a `node:` built-in, so the write half of rule 1 —
+// a rule module writes no file of its own accord — is a second check in this
+// file: a source scan of `src/core/` for file-write calls. The scanner strips
+// comments before matching, so prose that names a write call is not a violation;
+// a synthetic write proves it red the same way a wrong import does.
+//
 // The four rules, numbered so the failure messages and the prose name the same
 // clause (ADR 0026, `docs/agents/architecture.md`):
 //
-//   1. core/ imports neither application/ nor infrastructure/;
+//   1. core/ imports neither application/ nor infrastructure/, and writes no
+//      file of its own accord;
 //   2. interfaces/ imports application/ only — no core/, no infrastructure/;
 //   3. infrastructure/ imports no application/;
 //   4. infrastructure/ → core/ is allowed only through the allow-list below,
@@ -176,6 +183,187 @@ function sourceFiles(root: string = SOURCE_ROOT): string[] {
   }
   walk(root)
   return files.toSorted()
+}
+
+/** One file-write call in a rule module's source text; `line` is 1-based. */
+interface WriteCall {
+  /** The file, `src/`-relative and `/`-separated. */
+  readonly file: string
+  /** The call's line in the source, so a reader can open the file. */
+  readonly line: number
+  /** The API the call names, without its receiver or parentheses. */
+  readonly api: string
+}
+
+/** The file-write API names rule 1 forbids a rule module from calling. */
+const RULE_WRITE_APIS = [
+  'writeFileSync',
+  'appendFileSync',
+  'renameSync',
+  'mkdirSync',
+  'createWriteStream',
+  'copyFileSync',
+  'unlinkSync',
+  'rmSync',
+  'rmdirSync',
+  'truncateSync',
+  'writeSync',
+  'writevSync',
+  'writeFile',
+  'appendFile',
+  'copyFile',
+  'unlink',
+  'rm',
+  'rmdir',
+  'truncate',
+  'mkdir',
+] as const
+
+const RULE_WRITE_API_SET: ReadonlySet<string> = new Set(RULE_WRITE_APIS)
+
+/** The `node:fs` bindings one module imports: its namespaces and named imports. */
+interface FsBindings {
+  /** `import * as fs from 'node:fs'` and a default import. */
+  readonly namespaces: Set<string>
+  /** Local names a named import bound to one of `RULE_WRITE_APIS`. */
+  readonly writeNames: Set<string>
+}
+
+/**
+ * A `node:fs` / `node:fs/promises` import, in the three shapes the repository
+ * uses or may use: namespace, named clause (which may span lines) and default.
+ * `import type` is deliberately not matched: it binds no runtime name.
+ */
+const FS_IMPORT =
+  /^[ \t]*import\s+(?:\*\s+as\s+([A-Za-z_$][\w$]*)|(?:\{([^}]*)\}|([A-Za-z_$][\w$]*)))\s+from\s*['"](?:node:fs|node:fs\/promises)['"]/gm
+
+/** The filesystem bindings a module's code imports. */
+function fsBindingsIn(code: string): FsBindings {
+  const namespaces = new Set<string>()
+  const writeNames = new Set<string>()
+  for (const match of code.matchAll(FS_IMPORT)) {
+    if (match[1] !== undefined) {
+      namespaces.add(match[1])
+      continue
+    }
+    if (match[2] !== undefined) {
+      for (const part of match[2].split(',')) {
+        const [original, alias] = part.trim().split(/\s+as\s+/)
+        if (original === undefined || !RULE_WRITE_API_SET.has(original)) continue
+        writeNames.add(alias ?? original)
+      }
+      continue
+    }
+    if (match[3] !== undefined) namespaces.add(match[3])
+  }
+  return { namespaces, writeNames }
+}
+
+/** A string that can be embedded in a regular expression literally. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * The source text with comments and string contents blanked out, newlines kept,
+ * so a write call quoted in prose is not a violation and line numbers stay the
+ * file's. The import scan reads the raw text instead, because it needs the
+ * `node:fs` specifier a string would otherwise erase.
+ */
+function codeOnly(text: string): string {
+  let code = ''
+  let quote: '"' | "'" | '`' | null = null
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    const next = text[i + 1]
+    if (quote !== null) {
+      if (char === '\\') {
+        i += 1
+      } else if (char === quote) {
+        quote = null
+        code += char
+      } else if (char === '\n') {
+        code += '\n'
+      }
+      continue
+    }
+    if (char === '/' && next === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1
+      i -= 1
+      continue
+    }
+    if (char === '/' && next === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        if (text[i] === '\n') code += '\n'
+        i += 1
+      }
+      i += 1
+      continue
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char
+    code += char
+  }
+  return code
+}
+
+/**
+ * Every filesystem write call one module's text contains, in source order. Only
+ * names bound by a `node:fs` import count: a call to an injected `writeFile`
+ * function is the fix this rule asks for, not a violation.
+ */
+function writesIn(file: string, text: string): WriteCall[] {
+  const { namespaces, writeNames } = fsBindingsIn(text)
+  const code = codeOnly(text)
+  const apiPattern = RULE_WRITE_APIS.join('|')
+  const found: { index: number; api: string }[] = []
+
+  for (const namespace of namespaces) {
+    const direct = new RegExp(`\\b${escapeRegExp(namespace)}\\s*\\.\\s*(${apiPattern})\\s*\\(`, 'g')
+    for (const match of code.matchAll(direct)) {
+      found.push({ index: match.index ?? 0, api: match[1] })
+    }
+    const promises = new RegExp(
+      `\\b${escapeRegExp(namespace)}\\s*\\.\\s*promises\\s*\\.\\s*(${apiPattern})\\s*\\(`,
+      'g',
+    )
+    for (const match of code.matchAll(promises)) {
+      found.push({ index: match.index ?? 0, api: match[1] })
+    }
+  }
+
+  for (const name of writeNames) {
+    const call = new RegExp(`\\b${escapeRegExp(name)}\\s*\\(`, 'g')
+    for (const match of code.matchAll(call)) {
+      found.push({ index: match.index ?? 0, api: name })
+    }
+  }
+
+  return found
+    .toSorted((a, b) => a.index - b.index)
+    .map(item => ({
+      file,
+      line: code.slice(0, item.index).split('\n').length,
+      api: item.api,
+    }))
+}
+
+/**
+ * Every forbidden write call under `src/core/`, one message per call. The
+ * message names the file, the line and the fix, so a reader does not have to
+ * infer why the call is illegal.
+ */
+function ruleWriteViolations(root: string = SOURCE_ROOT): string[] {
+  const violations: string[] = []
+  for (const file of sourceFiles(root).filter(name => name.startsWith('core/'))) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8')
+    for (const call of writesIn(file, text)) {
+      violations.push(
+        `${srcPath(call.file)}:${call.line} calls ${call.api}(...), but a rule module writes no file of its own accord (ADR 0026 rule 1). Hand the payload to an injected mechanism instead — see src/infrastructure/storage/atomic-write.ts.`,
+      )
+    }
+  }
+  return violations
 }
 
 /** The import graph of the real `src/`: every relative edge, read from the text. */
@@ -453,5 +641,56 @@ describe('the import graph of src/', () => {
 
   it('permits every edge the real tree draws', () => {
     expect(layerViolations(buildLayerGraph())).toEqual([])
+  })
+})
+
+describe('the rule layer writes no file of its own accord', () => {
+  it('finds a write call in code and ignores one named in a comment', () => {
+    const text = [
+      "import * as fs from 'node:fs'",
+      "// fs.writeFileSync('/tmp/comment', 'x')",
+      "/* fs.renameSync('/tmp/comment', '/tmp/other') */",
+      'export function save(file: string): void {',
+      "  fs.writeFileSync(file, 'payload')",
+      '}',
+    ].join('\n')
+
+    expect(writesIn('core/example.ts', text)).toEqual([
+      { file: 'core/example.ts', line: 5, api: 'writeFileSync' },
+    ])
+
+    // A named import is the same rule: the call, not the receiver, is what the
+    // rule forbids.
+    const named = [
+      "import { writeFileSync as write } from 'node:fs'",
+      "write('/tmp/example', 'payload')",
+    ].join('\n')
+    expect(writesIn('core/example.ts', named)).toEqual([
+      { file: 'core/example.ts', line: 2, api: 'write' },
+    ])
+
+    // An injected write function is the fix, not a violation: it is a parameter
+    // bound by the caller, not a `node:fs` import.
+    const injected = [
+      'type Write = (file: string, payload: string) => void',
+      'export function save(write: Write): void {',
+      "  write('/tmp/example', 'payload')",
+      '}',
+    ].join('\n')
+    expect(writesIn('core/example.ts', injected)).toEqual([])
+
+    // A quoted mention is documentation, not a call.
+    const quoted = [
+      'const note = \'fs.writeFileSync("/tmp/example", "payload")\'',
+      'export function save(): void {}',
+    ].join('\n')
+    expect(writesIn('core/example.ts', quoted)).toEqual([])
+  })
+
+  it('finds no file-write call under src/core/', () => {
+    expect(
+      ruleWriteViolations(),
+      'A rule module wrote a file. ADR 0026 rule 1 gives the rules layer no write of its own: hand the payload to an injected mechanism (src/infrastructure/storage/atomic-write.ts) and have application/ construct it.',
+    ).toEqual([])
   })
 })
