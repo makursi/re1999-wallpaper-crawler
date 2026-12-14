@@ -17,7 +17,7 @@
 
 import type { Logger } from 'pino'
 
-import type { DownloadFetch, DownloadSite } from '../download/download.js'
+import type { DownloadFetch, DownloadSite, DownloadWrite } from '../download/download.js'
 import type { GalleryStateStore } from '../gallery/gallery-state.js'
 import type { RunMeta } from '../report/report.js'
 
@@ -29,9 +29,11 @@ export interface RunContext {
   logger: Logger
   /** The program's HTTP client, as Download calls it. */
   http: DownloadFetch
+  /** The one atomic write, bound by the composition root: Download hands it the bytes. */
+  writeFile: DownloadWrite
   /** The site a download speaks to: the origin and the `User-Agent`. */
   site: DownloadSite
-  /** The Mirror: where Download writes the Run's files. */
+  /** The Mirror: where Download puts the Run's files, through the injected write. */
   imagesDir: string
   /** How many downloads one batch carries. */
   batchSize: number

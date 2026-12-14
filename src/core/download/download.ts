@@ -3,10 +3,15 @@
 // Download takes the `ImageAsset`s Discovery produced. Each carries the Gallery
 // id, the URL to fetch and the file name the Mirror compares, so the entry's
 // identity stays with it and the file name is not recovered from a URL again.
-// The bytes go to `<destDir>/<filename>`; an existing file is the content-hash
-// skip (same name, same content).
+// The bytes go to `<destDir>/<filename>` through the injected atomic write, whose
+// rename is the only thing that creates the final name: a Wallpaper file
+// therefore appears only once its bytes are written. That is the premise the
+// content-hash skip rests on (same name, same content).
+//
+// This module writes no file of its own accord. It reads the Mirror twice — the
+// skip's existence check, and the byte count the report carries after a write —
+// and hands the bytes to the mechanism, which the composition root binds.
 
-import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -60,6 +65,51 @@ export interface DownloadSite {
   userAgent: string
 }
 
+// ── the write, injected ────────────────────────────────────────────
+//
+// Download never writes a file itself: the bytes it fetched go to this function,
+// and the composition root binds the storage mechanism
+// `src/infrastructure/storage/atomic-write.ts`. The mechanism writes a hidden
+// temporary sibling and renames it onto the final name, so a write that fails
+// leaves nothing under the final name. A test passes a fake that throws, which
+// is how the failure path is proved without provoking a real disk failure.
+
+/** The atomic write Download hands its fetched bytes to. */
+export type DownloadWrite = (file: string, payload: Uint8Array) => void
+
+// ── what one download needs ────────────────────────────────────────
+//
+// A download's inputs are grouped rather than positional. The HTTP client and
+// the write are mechanisms, and appending both to six positional parameters
+// would make a mechanism a seventh; grouping also lets the batch, the single
+// asset and the HTTP request share the same site and mechanisms.
+
+/** The outside world one HTTP request touches: the site, its client and the write. */
+export interface DownloadMechanisms {
+  /** The site a download speaks to: the origin and the `User-Agent`. */
+  site: DownloadSite
+  /** The HTTP client the request calls: the composition root built the real one. */
+  fetchImpl: DownloadFetch
+  /** The atomic write the fetched bytes are handed to, beside the client. */
+  writeFile: DownloadWrite
+}
+
+/** What one asset's download needs: the mechanisms and the Mirror it reads. */
+export interface DownloadOneInput extends DownloadMechanisms {
+  /** The Mirror: the directory the asset's file name lives in. */
+  destDir: string
+}
+
+/** What a batch needs: the Run's assets, its batch size and logger, and the mechanisms. */
+export interface DownloadBatchInput extends DownloadOneInput {
+  /** The Run's Wallpaper assets, in the order Discovery produced them. */
+  assets: ImageAsset[]
+  /** How many downloads run concurrently. */
+  batchSize: number
+  /** The Run's logger: one debug or warning line per outcome. */
+  logger: Logger
+}
+
 // ── URL utilities ──────────────────────────────────────────────────
 
 export function resolveUrl(url: string, base: string): string {
@@ -75,8 +125,7 @@ export function resolveUrl(url: string, base: string): string {
 export async function downloadFile(
   url: string,
   dest: string,
-  site: DownloadSite,
-  fetchImpl: DownloadFetch,
+  { site, fetchImpl, writeFile }: DownloadMechanisms,
 ): Promise<{ status: number; retried: boolean }> {
   async function doRequest(retry: boolean): Promise<{ status: number; retried: boolean }> {
     const headers: Record<string, string> = {
@@ -104,8 +153,9 @@ export async function downloadFile(
       throw new HttpError(response.status)
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer())
-    fs.writeFileSync(dest, buffer)
+    // The final name is the mechanism's to create: a write that fails leaves it
+    // absent, so nothing here may touch it.
+    writeFile(dest, new Uint8Array(await response.arrayBuffer()))
     return { status: response.status, retried: retry }
   }
 
@@ -116,10 +166,7 @@ export async function downloadFile(
 
 export async function downloadOne(
   asset: ImageAsset,
-  destDir: string,
-  site: DownloadSite,
-  _logger: Logger,
-  fetchImpl: DownloadFetch,
+  { destDir, site, fetchImpl, writeFile }: DownloadOneInput,
 ): Promise<DownloadOutcome> {
   const absUrl = resolveUrl(asset.url, site.baseOrigin)
   // The file name comes from the asset, which Discovery derived with
@@ -135,7 +182,7 @@ export async function downloadOne(
 
   const start = Date.now()
   try {
-    const { status, retried } = await downloadFile(absUrl, dest, site, fetchImpl)
+    const { status, retried } = await downloadFile(absUrl, dest, { site, fetchImpl, writeFile })
     const bytes = fs.statSync(dest).size
     return {
       kind: 'ok',
@@ -161,20 +208,21 @@ export async function downloadOne(
   }
 }
 
-export async function downloadBatch(
-  assets: ImageAsset[],
-  destDir: string,
-  batchSize: number,
-  site: DownloadSite,
-  logger: Logger,
-  fetchImpl: DownloadFetch,
-): Promise<DownloadOutcome[]> {
+export async function downloadBatch({
+  assets,
+  batchSize,
+  logger,
+  destDir,
+  site,
+  fetchImpl,
+  writeFile,
+}: DownloadBatchInput): Promise<DownloadOutcome[]> {
   const outcomes: DownloadOutcome[] = []
   for (let i = 0; i < assets.length; i += batchSize) {
     const batch = assets.slice(i, i + batchSize)
     const results = await Promise.all(
       batch.map(async asset => {
-        const outcome = await downloadOne(asset, destDir, site, logger, fetchImpl)
+        const outcome = await downloadOne(asset, { destDir, site, fetchImpl, writeFile })
         switch (outcome.kind) {
           case 'ok':
             logger.debug(

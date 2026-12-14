@@ -112,7 +112,8 @@ _Avoid_: hit rate, recall
 
 **Download**:
 The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
-writes its file to disk.
+hands the bytes to the storage mechanism, which puts them on disk under the
+asset's file name.
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -121,7 +122,9 @@ _Avoid_: result, status
 
 **Content-hash skip**:
 Skipping a download because a file with the same name already exists on disk.
-CDN filenames embed a content hash, so same name means same content.
+CDN filenames embed a content hash, so same name means same content: a
+Wallpaper file only ever appears under its final name once its bytes are
+written, because Download hands them to the atomic write (#170–#171).
 _Avoid_: dedup, existing-file check
 
 **403 retry**:

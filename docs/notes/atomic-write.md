@@ -26,8 +26,8 @@ write.
   nothing else, so a failure before it leaves what the final name held exactly as
   it was — nothing, or an older file. The module is
   `src/infrastructure/storage/atomic-write.ts` (#170). The Gallery state file and
-  the layout marker are its first consumers (#170); Download receives it as an
-  injected function beside the HTTP client in #171.
+  the layout marker are its first consumers (#170); Download is its third,
+  receiving it as an injected function beside the HTTP client (#171).
 - **The temporary name is load-bearing.** It is `.` + the final name + `.` + a
   unique token (a random UUID) + `.part`, for example
   `.1012.jpg.3f9c-….part`. The leading dot keeps it out of the Mirror's file
@@ -63,10 +63,10 @@ write.
   Run-log record with no `type`, so it is in the audit trail and outside the
   `run_report` contract. By the time the report is built, the Mirror is clean
   again; a repair is not a defect of the Run that performs it.
-- **The layer clause becomes true by construction** (#171). After the write moves
-  out of Download, no module in the rules layer writes a file, and the layered
-  ADR's clause stops being aspirational. The layer import test cannot see this —
-  a `node:` built-in is outside its graph — so the note and the ADR's prose carry
+- **The layer clause is true by construction** (#171). After the write moved out
+  of Download, no module in the rules layer writes a file, and the layered ADR's
+  clause stopped being aspirational. The layer import test cannot see this — a
+  `node:` built-in is outside its graph — so the note and the ADR's prose carry
   it, and the reviewer is told so.
 - **Records and no ADR.** This note, the glossary's `Partial file` (#170) and a
   `HISTORY.md` entry carry the reasoning. No ADR: the change is cheap to reverse,
