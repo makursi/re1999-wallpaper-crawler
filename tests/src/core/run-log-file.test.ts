@@ -97,10 +97,10 @@ describe('createFileProbe', () => {
     // An empty file is the shape a failed download leaves: not "it arrived".
     expect(probe('1014_empty.png')).toBe(false)
     expect(probe('missing.png')).toBe(false)
-    // A directory is deliberately not asserted: the shared probe is
-    // `statSync(...).size > 0` (the check command's own expression, kept byte-identical
-    // by the extraction), and an empty directory's size is 0 on NTFS but 4096
-    // on ext4 — so this probe's answer there is platform-dependent, and pinning
-    // either value would pin the filesystem rather than the code.
+    // A directory is deliberately not asserted: the probe shares
+    // `isPresentWallpaperFile` over `statSync(...).size`, and an empty
+    // directory's size is 0 on NTFS but 4096 on ext4 — so this probe's answer
+    // there is platform-dependent, and pinning either value would pin the
+    // filesystem rather than the code.
   })
 })

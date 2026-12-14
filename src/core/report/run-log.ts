@@ -85,7 +85,7 @@ export interface RunVerdict {
   reportPresent: boolean
   /** `null` when the Gallery state is unreadable — never confused with `false`. */
   stateMatchesReport: boolean | null
-  /** Claimed new files the probe rejected (absent, or zero bytes). */
+  /** Claimed new files the probe rejected (absent, zero bytes, or a hidden name). */
   missingOnDisk: string[]
   /** The Run report's defect block, verbatim, so the verdict cannot disagree with the log. */
   defects: RunDefects | null
@@ -94,8 +94,10 @@ export interface RunVerdict {
 }
 
 /**
- * Answers "is this Wallpaper on disk with a non-zero size?". Injected so the
- * verdict never touches the filesystem; the CLI entry supplies the real one.
+ * Answers "is this Wallpaper file present?": the Mirror holds its name and the
+ * file is non-empty, per the one presence rule (`src/core/wallpaper-url.ts`).
+ * Injected so the verdict never touches the filesystem; the CLI entry supplies
+ * the real one.
  */
 export type FileProbe = (filename: string) => boolean
 

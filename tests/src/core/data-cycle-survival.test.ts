@@ -175,9 +175,13 @@ describe('a Run round trip over a temporary data directory', () => {
         { id: 1024, url: 'https://cdn.test/20261021/1024_new.jpg' },
       ],
     }
+    const diskFiles = fs.readdirSync(data.imagesDir).map(name => ({
+      name,
+      bytes: fs.statSync(path.join(data.imagesDir, name)).size,
+    }))
     const { state } = mergeGalleryStats(
       readGalleryState(data.galleryStateFile),
-      { list, diskFiles: fs.readdirSync(data.imagesDir) },
+      { list, diskFiles },
       '2026-10-21T00-00-00',
       '2026-10-21T00:10:00.000Z',
     )

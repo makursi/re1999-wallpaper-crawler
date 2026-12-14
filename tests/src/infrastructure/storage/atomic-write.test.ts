@@ -138,9 +138,13 @@ describe('the temporary file from the Mirror’s side', () => {
       entries: [{ id: 1012, url: 'https://gamecms-res.example/PICTURE/1012.jpg' }],
     }
 
+    const diskFiles = fs.readdirSync(directory).map(name => ({
+      name,
+      bytes: fs.statSync(path.join(directory, name)).size,
+    }))
     const { stats } = mergeGalleryStats(
       null,
-      { list, diskFiles: fs.readdirSync(directory) },
+      { list, diskFiles },
       'run-1',
       '2026-12-14T00:00:00.000Z',
     )
