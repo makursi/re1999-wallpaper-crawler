@@ -4,11 +4,14 @@
 // were not Wallpapers: the site's own HTML, analytics pixels, and its UI art
 // (background, music-player covers, icons). Since #76 the Gallery list is the
 // Run's source of Wallpapers (docs/adr/0018), and since #158 the unit that flows
-// through the pipeline is an `ImageAsset`, so these rules no longer sit on the
-// Run's path — they remain the vocabulary for "is this a Wallpaper" (the leak
-// accounting older Run logs still carry), `wallpaperNameOf` is the one name rule
-// the asset, the Mirror check and the Gallery state share, and the mirror check
-// still uses `isWallpaperFile` to recognise a file on disk.
+// through the pipeline is an `ImageAsset`, so the Site asset rules no longer sit
+// on the Run's path — they remain the vocabulary for "is this a Wallpaper" (the
+// leak accounting older Run logs still carry). The rest is live:
+// `wallpaperNameOf` is the one name rule the asset, the Mirror check and the
+// Gallery state share, `isWallpaperFile` recognises a file on disk (the Mirror
+// size counts them), and `isPresentWallpaperFile` is the one presence rule the
+// content-hash skip, the Mirror gap and the check command's probe all call: a
+// Wallpaper is present only when its name is there and it is non-empty.
 
 export const IMAGE_EXTENSIONS: readonly string[] = ['.png', '.jpg', '.jpeg', '.webp', '.gif']
 
@@ -96,9 +99,9 @@ function urlOf(url: string): URL | null {
 }
 
 /**
- * The basename Download writes to disk for a URL — decoded, query and hash
- * dropped. Both the Site asset rules and the Gallery mirror check key on it, so
- * "the same image" means the same string wherever it is compared.
+ * The basename Download hands to the atomic write for a URL — decoded, query and
+ * hash dropped. Both the Site asset rules and the Gallery mirror check key on it,
+ * so "the same image" means the same string wherever it is compared.
  */
 export function wallpaperNameOf(url: string): string {
   const withoutQuery = url.split('?')[0].split('#')[0]
@@ -117,6 +120,32 @@ export function isWallpaperFile(name: string): boolean {
   const dot = lower.lastIndexOf('.')
   // `dot > 0` so a nameless dotfile like `.jpg` is not a Wallpaper
   return dot > 0 && IMAGE_EXTENSIONS.includes(lower.slice(dot))
+}
+
+/**
+ * What the Mirror's directory read found for one name: its size in bytes, or
+ * `null` when no file carries that name. The presence rule's input, so a reader
+ * that can only answer "the file is there" says `0` or `null` rather than
+ * restating the rule.
+ */
+export interface WallpaperFileSighting {
+  name: string
+  bytes: number | null
+}
+
+/**
+ * Whether the Mirror holds this Wallpaper file. Presence has one meaning: the
+ * name is there and the file is non-empty. A 0-byte file is therefore absent —
+ * the content-hash skip downloads it again, the Mirror gap reports it missing,
+ * and the check command's probe rejects it. A dot-prefixed name is a temporary
+ * or state file, never a Wallpaper, even when it holds bytes.
+ *
+ * A non-empty truncated file still counts: telling it from a small image needs
+ * the file's bytes, which is a separate decision (`docs/notes/atomic-write.md`,
+ * Open).
+ */
+export function isPresentWallpaperFile({ name, bytes }: WallpaperFileSighting): boolean {
+  return !name.startsWith('.') && bytes !== null && bytes > 0
 }
 
 function filenameOf(url: string): string {

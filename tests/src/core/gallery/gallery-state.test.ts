@@ -18,12 +18,17 @@ function listOf(...specs: [id: number, name: string][]): GalleryList {
   }
 }
 
+/** A Mirror directory read: each name with the bytes found under it. */
+function files(...specs: [name: string, bytes: number][]): { name: string; bytes: number }[] {
+  return specs.map(([name, bytes]) => ({ name, bytes }))
+}
+
 describe('mergeGalleryStats', () => {
   it('adopts every entry on the first record without claiming they are new', () => {
     const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'])
     const { state, stats } = mergeGalleryStats(
       null,
-      { list, diskFiles: ['1012.jpg', '1011.jpg'] },
+      { list, diskFiles: files(['1012.jpg', 1024], ['1011.jpg', 2048]) },
       'run-1',
       '2026-09-16T00:00:00.000Z',
     )
@@ -53,7 +58,7 @@ describe('mergeGalleryStats', () => {
     const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'], [1010, '1010.jpg'])
     const { state, stats } = mergeGalleryStats(
       previous,
-      { list, diskFiles: ['1010.jpg', '1011.jpg', '1012.jpg'] },
+      { list, diskFiles: files(['1010.jpg', 1024], ['1011.jpg', 2048], ['1012.jpg', 4096]) },
       'run-2',
       '2026-09-16T00:00:00.000Z',
     )
@@ -79,7 +84,7 @@ describe('mergeGalleryStats', () => {
     const list = listOf([1012, '1012.jpg'])
     const { state, stats } = mergeGalleryStats(
       previous,
-      { list, diskFiles: ['1010.jpg', '1012.jpg'] },
+      { list, diskFiles: files(['1010.jpg', 1024], ['1012.jpg', 2048]) },
       'run-2',
       '2026-09-16T00:00:00.000Z',
     )
@@ -96,13 +101,68 @@ describe('mergeGalleryStats', () => {
     const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'])
     const { stats } = mergeGalleryStats(
       null,
-      { list, diskFiles: ['.gallery-state.json', '1012.jpg', 'detail.html', 'hm.gif'] },
+      {
+        list,
+        diskFiles: files(
+          ['.gallery-state.json', 128],
+          ['1012.jpg', 1024],
+          ['detail.html', 64],
+          ['hm.gif', 43],
+          ['stray.jpg', 0],
+        ),
+      },
       'run-1',
       '2026-09-16T00:00:00.000Z',
     )
 
     expect(stats.mirror?.missingFromDisk).toEqual({ count: 1, files: ['1011.jpg'] })
     expect(stats.mirror?.extraOnDisk).toEqual({ count: 2, files: ['detail.html', 'hm.gif'] })
+  })
+
+  it('reads a 0-byte Wallpaper as missing, because presence is not existence', () => {
+    const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'])
+    const { stats } = mergeGalleryStats(
+      null,
+      { list, diskFiles: files(['1012.jpg', 1024], ['1011.jpg', 0]) },
+      'run-1',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    expect(stats.mirror?.missingFromDisk).toEqual({ count: 1, files: ['1011.jpg'] })
+    expect(stats.mirror?.extraOnDisk).toEqual({ count: 0, files: [] })
+  })
+
+  it('reads an entry whose size could not be read as missing, not as present', () => {
+    const list = listOf([1012, '1012.jpg'])
+    const { stats } = mergeGalleryStats(
+      null,
+      { list, diskFiles: [{ name: '1012.jpg', bytes: null }] },
+      'run-1',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    // The read could not stat the entry (it vanished, or it is unreadable), so
+    // the Wallpaper cannot be claimed present: the gap says missing.
+    expect(stats.mirror?.missingFromDisk).toEqual({ count: 1, files: ['1012.jpg'] })
+    expect(stats.mirror?.extraOnDisk).toEqual({ count: 0, files: [] })
+  })
+
+  it('ignores a dot-prefixed temporary name on both sides of the gap', () => {
+    const list = listOf([1012, '1012.jpg'], [1011, '1011.jpg'])
+    const { stats } = mergeGalleryStats(
+      null,
+      {
+        list,
+        diskFiles: files(['1012.jpg', 1024], ['.1011.jpg.3f9c-0123.part', 512]),
+      },
+      'run-1',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    // A leftover is neither the Wallpaper it was meant to become nor a
+    // stranger on disk: the dot prefix keeps it out of both directions.
+    expect(stats.mirror?.missingFromDisk).toEqual({ count: 1, files: ['1011.jpg'] })
+    expect(stats.mirror?.extraOnDisk).toEqual({ count: 0, files: [] })
   })
 
   it('matches the list against disk names even when the URL is percent-encoded', () => {
@@ -117,7 +177,7 @@ describe('mergeGalleryStats', () => {
     }
     const { stats } = mergeGalleryStats(
       null,
-      { list, diskFiles: ['996.竖版-2560x1440_abc.jpg'] },
+      { list, diskFiles: files(['996.竖版-2560x1440_abc.jpg', 4096]) },
       'run-1',
       '2026-09-16T00:00:00.000Z',
     )

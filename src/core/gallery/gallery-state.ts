@@ -14,7 +14,8 @@
 
 import type { GalleryList } from '../source/re1999/gallery-schema.js'
 import { officialNamesOf } from '../source/re1999/gallery-schema.js'
-import { wallpaperNameOf } from '../wallpaper-url.js'
+import type { WallpaperFileSighting } from '../wallpaper-url.js'
+import { isPresentWallpaperFile, wallpaperNameOf } from '../wallpaper-url.js'
 
 export const GALLERY_STATE_VERSION = 1
 
@@ -44,8 +45,15 @@ export interface GalleryStats {
 
 export interface GallerySnapshot {
   list: GalleryList
-  /** The names in `images/`; dotfiles (the state file) are ignored. */
-  diskFiles: readonly string[]
+  /**
+   * Every entry in `images/` with its byte count (`bytes: null` when it could
+   * not be read). The byte count travels with the name because presence is not
+   * an existence test any more (#172): the rule module decides which entries are
+   * Wallpapers, and the use case only reads a directory and each entry's size.
+   * Dotfiles (the state file, a leftover temporary file) are ignored by the
+   * rule, not by the reader.
+   */
+  diskFiles: readonly WallpaperFileSighting[]
 }
 
 /**
@@ -59,7 +67,12 @@ export interface GalleryStateStore {
   write: (state: GalleryState) => void
 }
 
-/** Compare the official list with the mirror and remember the ids for the next Run. */
+/**
+ * Compare the official list with the mirror and remember the ids for the next
+ * Run. Both directions of the gap use the one presence rule: an official entry
+ * is missing unless the Mirror holds a complete file under its name, and only a
+ * complete file the list does not name is extra.
+ */
 export function mergeGalleryStats(
   previous: GalleryState | null,
   { list, diskFiles }: GallerySnapshot,
@@ -69,11 +82,15 @@ export function mergeGalleryStats(
   const previousIds = previous?.ids ?? []
   const knownIds = new Set(previousIds)
   const officialNames = officialNamesOf(list)
-  const diskNames = diskFiles.filter(name => !name.startsWith('.'))
+  const bytesByName = new Map(diskFiles.map(file => [file.name, file.bytes]))
+  const present = (name: string): boolean =>
+    isPresentWallpaperFile({ name, bytes: bytesByName.get(name) ?? null })
 
   const newEntries = previous === null ? [] : list.entries.filter(e => !knownIds.has(e.id))
-  const missing = [...officialNames].filter(name => !diskNames.includes(name))
-  const extra = diskNames.filter(name => !officialNames.has(name))
+  const missing = [...officialNames].filter(name => !present(name))
+  const extra = diskFiles
+    .filter(file => isPresentWallpaperFile(file) && !officialNames.has(file.name))
+    .map(file => file.name)
 
   return {
     state: {

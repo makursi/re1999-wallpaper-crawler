@@ -4,22 +4,32 @@
 // CDN both answer anonymously (ADR 0006), so the cookie path is gone and what
 // remains is the contract these tests pin: UA + Referer, one 403 retry with full
 // browser headers, and the outcome shape `classifyOutcomes` reads. The input is
-// an `ImageAsset` (#158): Download writes the asset's own `filename`, so the
-// Gallery id never decides a path and the Mirror skip never keys on it.
+// an `ImageAsset` (#158): Download hands the bytes to the atomic write under the
+// asset's own `filename`, so the Gallery id never decides a path and the Mirror
+// skip never keys on it.
 //
-// Everything is injected — a fake fetch and a temporary directory — so no test
-// reaches the network or the repository's Mirror.
+// Everything is injected — a fake fetch, the real atomic write and a temporary
+// directory — so no test reaches the network or the repository's Mirror. The
+// write is a plain injected function, so the failure path is a fake that throws
+// rather than a provoked disk failure.
 
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { pino } from 'pino'
+import type { Logger } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ImageAsset } from '../../../../src/core/assets/image-asset.js'
-import type { DownloadFetch, DownloadSite } from '../../../../src/core/download/download.js'
+import type {
+  DownloadFetch,
+  DownloadMechanisms,
+  DownloadSite,
+  DownloadWrite,
+} from '../../../../src/core/download/download.js'
 import { downloadBatch, downloadFile, downloadOne } from '../../../../src/core/download/download.js'
+import { writeFileAtomically } from '../../../../src/infrastructure/storage/atomic-write.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
 
@@ -66,12 +76,37 @@ function scripted(...statuses: number[]): { fetchImpl: DownloadFetch; calls: Cal
   return { fetchImpl, calls }
 }
 
+/**
+ * The mechanisms every download in these tests runs on: the injected site and
+ * client, and the real atomic write on a temporary directory.
+ */
+function mechanisms(fetchImpl: DownloadFetch): DownloadMechanisms {
+  return { site: SITE, fetchImpl, writeFile: writeFileAtomically }
+}
+
+/**
+ * A real pino logger whose JSONL records are captured instead of printed, so a
+ * test can assert on the warning a repair writes without a Run log on disk.
+ */
+function capturingLogger(): { logger: Logger; records: Record<string, unknown>[] } {
+  const records: Record<string, unknown>[] = []
+  const logger = pino(
+    { level: 'warn' },
+    {
+      write(line: string) {
+        records.push(JSON.parse(line))
+      },
+    },
+  )
+  return { logger, records }
+}
+
 describe('downloadFile', () => {
   it('sends the UA and Referer and no Cookie header, and writes the bytes', async () => {
     const dest = path.join(scratch(), 'a.jpg')
     const { fetchImpl, calls } = scripted(200)
 
-    const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, SITE, fetchImpl)
+    const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
 
     expect(result).toEqual({ status: 200, retried: false })
     expect(fs.readFileSync(dest, 'utf8')).toBe('bytes')
@@ -88,7 +123,7 @@ describe('downloadFile', () => {
     const dest = path.join(scratch(), 'a.jpg')
     const { fetchImpl, calls } = scripted(403, 200)
 
-    const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, SITE, fetchImpl)
+    const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
 
     expect(result).toEqual({ status: 200, retried: true })
     expect(calls).toHaveLength(2)
@@ -108,27 +143,30 @@ describe('downloadFile', () => {
     const dest = path.join(scratch(), 'a.jpg')
     const { fetchImpl, calls } = scripted(404)
 
-    await expect(downloadFile(`${CDN}/20260907/1012.jpg`, dest, SITE, fetchImpl)).rejects.toThrow(
-      /HTTP 404/,
-    )
+    await expect(
+      downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl)),
+    ).rejects.toThrow(/HTTP 404/)
     expect(calls).toHaveLength(1)
     expect(fs.existsSync(dest)).toBe(false)
   })
 })
 
 describe('downloadOne', () => {
-  const logger = pino({ level: 'silent' })
-
   it('skips a file already on disk without asking the network', async () => {
     const dir = scratch()
     fs.writeFileSync(path.join(dir, '1012.jpg'), 'already here', 'utf8')
     let calls = 0
+    const repaired: string[] = []
     const fetchImpl: DownloadFetch = async () => {
       calls++
       return new Response('bytes', { status: 200 })
     }
 
-    const outcome = await downloadOne(ASSET, dir, SITE, logger, fetchImpl)
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
 
     expect(outcome).toEqual({
       kind: 'skipped',
@@ -136,6 +174,29 @@ describe('downloadOne', () => {
       filename: '1012.jpg',
     })
     expect(calls).toBe(0)
+    // A skip repairs nothing, so the batch's one warning would not name it.
+    expect(repaired).toEqual([])
+  })
+
+  it('downloads a 0-byte file instead of skipping it', async () => {
+    const dir = scratch()
+    // The shape an empty response or a killed write leaves: the name is there,
+    // the bytes are not, so the Wallpaper is not present.
+    fs.writeFileSync(path.join(dir, '1012.jpg'), '')
+    const { fetchImpl, calls } = scripted(200)
+    const repaired: string[] = []
+
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
+
+    expect(calls).toHaveLength(1)
+    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: 5 })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
+    // Filling the empty file is the repair the batch collects for its warning.
+    expect(repaired).toEqual(['1012.jpg'])
   })
 
   it('keys the Mirror on wallpaperNameOf, not on the Gallery id', async () => {
@@ -144,14 +205,23 @@ describe('downloadOne', () => {
     // Mirror compares file names, so the id never becomes a path.
     const asset: ImageAsset = { id: 42, url: `${CDN}/20260907/1012.jpg`, filename: '1012.jpg' }
     const { fetchImpl, calls } = scripted(200)
+    const repaired: string[] = []
 
-    const first = await downloadOne(asset, dir, SITE, logger, fetchImpl)
+    const first = await downloadOne(asset, {
+      destDir: dir,
+      ...mechanisms(fetchImpl),
+      onRepair: name => repaired.push(name),
+    })
 
     expect(first).toMatchObject({ kind: 'ok', filename: '1012.jpg' })
+    // A first download fills no earlier file, so it is not a repair.
+    expect(repaired).toEqual([])
+    // The mechanism's rename is the only creator of the final name, so the
+    // directory holds that one name and no temporary sibling.
     expect(fs.readdirSync(dir)).toEqual(['1012.jpg'])
 
     // The next Run sees the same name on disk and skips it without a request.
-    const next = await downloadOne(asset, dir, SITE, logger, fetchImpl)
+    const next = await downloadOne(asset, { destDir: dir, ...mechanisms(fetchImpl) })
 
     expect(next).toEqual({ kind: 'skipped', url: asset.url, filename: '1012.jpg' })
     expect(calls).toHaveLength(1)
@@ -161,7 +231,7 @@ describe('downloadOne', () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(403, 403)
 
-    const outcome = await downloadOne(ASSET, dir, SITE, logger, fetchImpl)
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
 
     expect(calls).toHaveLength(2)
     expect(outcome).toMatchObject({
@@ -174,16 +244,35 @@ describe('downloadOne', () => {
     expect(fs.readdirSync(dir)).toEqual([])
   })
 
+  it('reports a write that fails as a failed outcome and leaves no file under the final name', async () => {
+    const dir = scratch()
+    const { fetchImpl } = scripted(200)
+    const writes: { file: string; payload: string }[] = []
+    const writeFile: DownloadWrite = (file, payload) => {
+      writes.push({ file, payload: new TextDecoder().decode(payload) })
+      throw new Error('ENOSPC: no space left on device')
+    }
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, site: SITE, fetchImpl, writeFile })
+
+    // The bytes and the final name reached the injected mechanism; the failure
+    // is the mechanism's, not a second write of our own.
+    expect(writes).toEqual([{ file: path.join(dir, '1012.jpg'), payload: 'bytes' }])
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      reason: expect.stringContaining('ENOSPC'),
+    })
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   it('resolves a relative URL against the site origin', async () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(200)
 
     const outcome = await downloadOne(
       { id: 1002, url: '/pictures/1012.jpg', filename: '1012.jpg' },
-      dir,
-      SITE,
-      logger,
-      fetchImpl,
+      { destDir: dir, ...mechanisms(fetchImpl) },
     )
 
     expect(calls[0].url).toBe(`${SITE.baseOrigin}/pictures/1012.jpg`)
@@ -194,18 +283,44 @@ describe('downloadOne', () => {
 describe('downloadBatch', () => {
   const logger = pino({ level: 'silent' })
 
+  it('logs exactly one warning naming the empty files it repaired', async () => {
+    const dir = scratch()
+    fs.writeFileSync(path.join(dir, '1012.jpg'), '')
+    fs.writeFileSync(path.join(dir, '1011.jpg'), 'complete')
+    const { fetchImpl } = scripted(200, 200)
+    const { logger: capture, records } = capturingLogger()
+
+    const outcomes = await downloadBatch({
+      assets: [ASSET, { id: 1002, url: `${CDN}/20260907/1011.jpg`, filename: '1011.jpg' }],
+      destDir: dir,
+      batchSize: 2,
+      site: SITE,
+      logger: capture,
+      fetchImpl,
+      writeFile: writeFileAtomically,
+    })
+
+    // The empty file was fetched (ok); the complete one was skipped and is not
+    // named as repaired.
+    expect(outcomes.map(outcome => outcome.kind)).toEqual(['ok', 'skipped'])
+    expect(records).toHaveLength(1)
+    expect(records[0].repaired).toEqual(['1012.jpg'])
+    expect(records[0].msg).toContain('1012.jpg')
+  })
+
   it('keeps going after a failure and classifies each outcome', async () => {
     const dir = scratch()
     const { fetchImpl } = scripted(200, 404)
 
-    const outcomes = await downloadBatch(
-      [ASSET, { id: 1002, url: `${CDN}/20260907/1011.jpg`, filename: '1011.jpg' }],
-      dir,
-      1,
-      SITE,
+    const outcomes = await downloadBatch({
+      assets: [ASSET, { id: 1002, url: `${CDN}/20260907/1011.jpg`, filename: '1011.jpg' }],
+      destDir: dir,
+      batchSize: 1,
+      site: SITE,
       logger,
       fetchImpl,
-    )
+      writeFile: writeFileAtomically,
+    })
 
     expect(outcomes.map(outcome => outcome.kind)).toEqual(['ok', 'failed'])
     expect(fs.readdirSync(dir)).toEqual(['1012.jpg'])

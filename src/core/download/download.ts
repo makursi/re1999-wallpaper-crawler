@@ -3,8 +3,17 @@
 // Download takes the `ImageAsset`s Discovery produced. Each carries the Gallery
 // id, the URL to fetch and the file name the Mirror compares, so the entry's
 // identity stays with it and the file name is not recovered from a URL again.
-// The bytes go to `<destDir>/<filename>`; an existing file is the content-hash
-// skip (same name, same content).
+// The bytes go to `<destDir>/<filename>` through the injected atomic write, whose
+// rename is the only thing that creates the final name: a Wallpaper file
+// therefore appears only once its bytes are written. That is the premise the
+// content-hash skip rests on (same name, same content), and presence has one
+// meaning (#172): the skip asks `isPresentWallpaperFile`, so an empty file is
+// fetched again instead of being stepped over, and the batch logs one untracked
+// warning naming what it repaired.
+//
+// This module writes no file of its own accord. It reads the Mirror twice — the
+// skip's size check, and the byte count the report carries after a write — and
+// hands the bytes to the mechanism, which the composition root binds.
 
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
@@ -14,6 +23,7 @@ import type { Logger } from 'pino'
 
 import type { ImageAsset } from '../assets/image-asset.js'
 import type { DownloadOutcome } from '../report/report.js'
+import { isPresentWallpaperFile } from '../wallpaper-url.js'
 
 // ── error carrying an HTTP status ──────────────────────────────────
 
@@ -60,10 +70,76 @@ export interface DownloadSite {
   userAgent: string
 }
 
+// ── the write, injected ────────────────────────────────────────────
+//
+// Download never writes a file itself: the bytes it fetched go to this function,
+// and the composition root binds the storage mechanism
+// `src/infrastructure/storage/atomic-write.ts`. The mechanism writes a hidden
+// temporary sibling and renames it onto the final name: a write that fails
+// commits nothing, so the final name keeps what it held — nothing, or the empty
+// file the repair was about — and the temporary file may remain. A test passes
+// a fake that throws, which is how the failure path is proved without provoking
+// a real disk failure.
+
+/** The atomic write Download hands its fetched bytes to. */
+export type DownloadWrite = (file: string, payload: Uint8Array) => void
+
+// ── what one download needs ────────────────────────────────────────
+//
+// A download's inputs are grouped rather than positional. The HTTP client and
+// the write are mechanisms, and appending both to six positional parameters
+// would make a mechanism a seventh; grouping also lets the batch, the single
+// asset and the HTTP request share the same site and mechanisms.
+
+/** The outside world one HTTP request touches: the site, its client and the write. */
+export interface DownloadMechanisms {
+  /** The site a download speaks to: the origin and the `User-Agent`. */
+  site: DownloadSite
+  /** The HTTP client the request calls: the composition root built the real one. */
+  fetchImpl: DownloadFetch
+  /** The atomic write the fetched bytes are handed to, beside the client. */
+  writeFile: DownloadWrite
+}
+
+/** What one asset's download needs: the mechanisms and the Mirror it reads. */
+export interface DownloadOneInput extends DownloadMechanisms {
+  /** The Mirror: the directory the asset's file name lives in. */
+  destDir: string
+  /**
+   * Called when an attempt filled an existing 0-byte file under the asset's
+   * name. A batch collects the names for its one warning; a single-asset caller
+   * may leave it out.
+   */
+  onRepair?: (filename: string) => void
+}
+
+/** What a batch needs: the Run's assets, its batch size and logger, and the mechanisms. */
+export interface DownloadBatchInput extends Omit<DownloadOneInput, 'onRepair'> {
+  /** The Run's Wallpaper assets, in the order Discovery produced them. */
+  assets: ImageAsset[]
+  /** How many downloads run concurrently. */
+  batchSize: number
+  /** The Run's logger: one line per outcome, and one naming the files a batch repaired. */
+  logger: Logger
+}
+
 // ── URL utilities ──────────────────────────────────────────────────
 
 export function resolveUrl(url: string, base: string): string {
   return new URL(url, base).href
+}
+
+/**
+ * The bytes under `file`, or `null` when the Mirror holds no file with that
+ * name. A file whose size cannot be read is treated as absent: the Run tries
+ * the download rather than trusting a file it cannot see.
+ */
+function bytesOnDisk(file: string): number | null {
+  try {
+    return fs.statSync(file).size
+  } catch {
+    return null
+  }
 }
 
 // ── download with fetch ────────────────────────────────────────────
@@ -75,8 +151,7 @@ export function resolveUrl(url: string, base: string): string {
 export async function downloadFile(
   url: string,
   dest: string,
-  site: DownloadSite,
-  fetchImpl: DownloadFetch,
+  { site, fetchImpl, writeFile }: DownloadMechanisms,
 ): Promise<{ status: number; retried: boolean }> {
   async function doRequest(retry: boolean): Promise<{ status: number; retried: boolean }> {
     const headers: Record<string, string> = {
@@ -104,8 +179,11 @@ export async function downloadFile(
       throw new HttpError(response.status)
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer())
-    fs.writeFileSync(dest, buffer)
+    // The final name is the mechanism's to create: a write that fails commits
+    // nothing, so the final name keeps what it held — nothing, or the empty file
+    // the repair was about — and a temporary file may remain. Nothing here may
+    // touch the final name.
+    writeFile(dest, Buffer.from(await response.arrayBuffer()))
     return { status: response.status, retried: retry }
   }
 
@@ -114,12 +192,10 @@ export async function downloadFile(
 
 // ── batch download ─────────────────────────────────────────────────
 
+/** Download one asset: `skipped` only when a complete file is already there. */
 export async function downloadOne(
   asset: ImageAsset,
-  destDir: string,
-  site: DownloadSite,
-  _logger: Logger,
-  fetchImpl: DownloadFetch,
+  { destDir, site, fetchImpl, writeFile, onRepair }: DownloadOneInput,
 ): Promise<DownloadOutcome> {
   const absUrl = resolveUrl(asset.url, site.baseOrigin)
   // The file name comes from the asset, which Discovery derived with
@@ -129,14 +205,21 @@ export async function downloadOne(
   const filename = asset.filename || 'image'
   const dest = path.join(destDir, filename)
 
-  if (fs.existsSync(dest)) {
+  // The content-hash skip asks the one presence rule, not whether a name is
+  // taken: a 0-byte file is downloaded again instead of being stepped over.
+  const held = bytesOnDisk(dest)
+  if (isPresentWallpaperFile({ name: filename, bytes: held })) {
     return { kind: 'skipped', url: absUrl, filename }
   }
 
   const start = Date.now()
   try {
-    const { status, retried } = await downloadFile(absUrl, dest, site, fetchImpl)
+    const { status, retried } = await downloadFile(absUrl, dest, { site, fetchImpl, writeFile })
     const bytes = fs.statSync(dest).size
+    // An empty file was there and the fetched bytes filled it. A server that
+    // answers with an empty body again leaves it empty: that is the existing
+    // `emptyFiles` defect, not a repair.
+    if (held === 0 && bytes > 0) onRepair?.(filename)
     return {
       kind: 'ok',
       url: absUrl,
@@ -161,51 +244,79 @@ export async function downloadOne(
   }
 }
 
-export async function downloadBatch(
-  assets: ImageAsset[],
-  destDir: string,
-  batchSize: number,
-  site: DownloadSite,
-  logger: Logger,
-  fetchImpl: DownloadFetch,
-): Promise<DownloadOutcome[]> {
+/**
+ * The repair's one console line: a Run-log record with no `type`, so it is in
+ * the audit trail and outside the `run_report` contract. It is emitted once per
+ * batch call — one per Run — and names every file the batch filled.
+ */
+function warnRepaired(logger: Logger, repaired: readonly string[]): void {
+  if (repaired.length === 0) return
+  const names = repaired.toSorted()
+  logger.warn(
+    { repaired: names },
+    `repaired ${names.length} empty Wallpaper file(s): ${names.join(', ')}`,
+  )
+}
+
+/** One outcome's console line: debug for the routine paths, warn for a failure. */
+function logOutcome(logger: Logger, outcome: DownloadOutcome): void {
+  switch (outcome.kind) {
+    case 'ok':
+      logger.debug(
+        {
+          url: outcome.url,
+          status: outcome.status,
+          retried: outcome.retried,
+          bytes: outcome.bytes,
+        },
+        `[OK] ${outcome.filename}`,
+      )
+      break
+    case 'skipped':
+      logger.debug({ url: outcome.url }, `[SKIP] ${outcome.filename}`)
+      break
+    case 'failed':
+      logger.warn(
+        {
+          url: outcome.url,
+          status: outcome.status,
+          retried: outcome.retried,
+          reason: outcome.reason,
+        },
+        `[FAIL] ${outcome.filename}`,
+      )
+      break
+  }
+}
+
+export async function downloadBatch({
+  assets,
+  batchSize,
+  logger,
+  destDir,
+  site,
+  fetchImpl,
+  writeFile,
+}: DownloadBatchInput): Promise<DownloadOutcome[]> {
   const outcomes: DownloadOutcome[] = []
+  const repaired: string[] = []
   for (let i = 0; i < assets.length; i += batchSize) {
     const batch = assets.slice(i, i + batchSize)
     const results = await Promise.all(
       batch.map(async asset => {
-        const outcome = await downloadOne(asset, destDir, site, logger, fetchImpl)
-        switch (outcome.kind) {
-          case 'ok':
-            logger.debug(
-              {
-                url: outcome.url,
-                status: outcome.status,
-                retried: outcome.retried,
-                bytes: outcome.bytes,
-              },
-              `[OK] ${outcome.filename}`,
-            )
-            break
-          case 'skipped':
-            logger.debug({ url: outcome.url }, `[SKIP] ${outcome.filename}`)
-            break
-          case 'failed':
-            logger.warn(
-              {
-                url: outcome.url,
-                status: outcome.status,
-                retried: outcome.retried,
-                reason: outcome.reason,
-              },
-              `[FAIL] ${outcome.filename}`,
-            )
-            break
-        }
+        const outcome = await downloadOne(asset, {
+          destDir,
+          site,
+          fetchImpl,
+          writeFile,
+          onRepair: filename => repaired.push(filename),
+        })
+        logOutcome(logger, outcome)
         return outcome
       }),
     )
     outcomes.push(...results)
   }
+  warnRepaired(logger, repaired)
   return outcomes
 }

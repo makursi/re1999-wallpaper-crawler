@@ -4,6 +4,7 @@ import {
   classifySiteAsset,
   describeSiteAssetRules,
   isImageUrl,
+  isPresentWallpaperFile,
   isSiteAsset,
   isWallpaperFile,
   splitWallpaperUrls,
@@ -121,6 +122,20 @@ describe('isWallpaperFile', () => {
     expect(isWallpaperFile('README')).toBe(false)
     expect(isWallpaperFile('.jpg')).toBe(false)
     expect(isWallpaperFile('.gallery-state.json')).toBe(false)
+  })
+})
+
+describe('isPresentWallpaperFile', () => {
+  it('counts a Wallpaper file only when it holds at least one byte', () => {
+    expect(isPresentWallpaperFile({ name: '1012.jpg', bytes: 1 })).toBe(true)
+    expect(isPresentWallpaperFile({ name: '1012.jpg', bytes: 0 })).toBe(false)
+    // `null` is the directory read finding no file under the name at all.
+    expect(isPresentWallpaperFile({ name: '1012.jpg', bytes: null })).toBe(false)
+  })
+
+  it('ignores a hidden temporary name even when it holds bytes', () => {
+    // The atomic write's leftover is not the Wallpaper it was meant to become.
+    expect(isPresentWallpaperFile({ name: '.1012.jpg.3f9c-….part', bytes: 1024 })).toBe(false)
   })
 })
 

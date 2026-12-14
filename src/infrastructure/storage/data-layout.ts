@@ -17,7 +17,9 @@
 // The marker is what makes a silent failure impossible. A newer layout version
 // (a program downgraded under data it does not understand) refuses to start
 // with a Chinese explanation and changes nothing — "official 1010 / local 0"
-// with no message is the failure this exists to prevent.
+// with no message is the failure this exists to prevent. The marker is written
+// through the atomic-write mechanism, so a partial write of its nine bytes can
+// never leave an invalid marker that refuses the next start.
 //
 // Migrating a checkout that predates #80 is by rename only, on the same volume,
 // and idempotent: an interrupted migration is completed next start, and a
@@ -31,6 +33,8 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+
+import { writeFileAtomically } from './atomic-write.js'
 
 /** The layout this program understands. A newer one is a refusal, not a guess. */
 export const DATA_LAYOUT_VERSION = 1
@@ -322,7 +326,7 @@ export type EnsureDataLayoutResult =
 
 function writeMarker(file: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify({ version: DATA_LAYOUT_VERSION }, null, 2)}\n`, 'utf8')
+  writeFileAtomically(file, `${JSON.stringify({ version: DATA_LAYOUT_VERSION }, null, 2)}\n`)
 }
 
 /** Whether an unknown thrown value is a Node error with this `code`. */

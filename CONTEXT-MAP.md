@@ -7,9 +7,9 @@
   Owns: `src/core/discovery/discovery.ts`; orchestrated by RunService's Discovery
   stage (`src/application/services/run.service.ts`), with the list request itself in Gallery tracking's
   `src/core/source/re1999/gallery-client.ts`. Vocabulary in CONTEXT.md → Discovery.
-- **Download** — consumes Discovery's Wallpaper assets and writes files to disk.
-  Owns: `src/core/download/download.ts`; orchestrated by RunService's Download
-  stage.
+- **Download** — consumes Discovery's Wallpaper assets and hands the bytes to the
+  atomic write, which puts them in the Mirror. Owns:
+  `src/core/download/download.ts`; orchestrated by RunService's Download stage.
   Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
   check against the data directory's `images/`, and the cross-run memory of
@@ -30,18 +30,20 @@
 - **Gallery list → Discovery → Download**: the list is the Run's Discovery
   (ADR 0018): Discovery turns each entry into an `ImageAsset` — the Gallery's id,
   its URL and its file name — so Download consumes exactly what the site lists
-  and writes it to the data directory's `images/` (ADR 0019).
+  and puts it in the data directory's `images/` through the atomic write
+  (ADR 0019).
 - **Wallpaper URL set → Download and the Mirror check**: Discovery names each
-  asset's file with `wallpaperNameOf` and Download writes it, while the mirror
-  check counts the Mirror with `isWallpaperFile`, so one vocabulary decides what
-  is downloaded and what is counted.
+  asset's file with `wallpaperNameOf`, `isPresentWallpaperFile` is the presence
+  rule the skip, the Mirror gap and the check probe share, and `isWallpaperFile`
+  is the file-name rule the Mirror size counts by, so one vocabulary decides
+  what is downloaded and what is counted.
 - **Gallery list → Site asset filter (vocabulary)**: the rules in
   `src/core/wallpaper-url.ts` still decide what a Wallpaper is, but nothing on the
   Run's path drops a URL, so the false-positive check is vacuous
   (`{count: 0, urls: []}`) whenever the list was read and `null` when it was not.
-- **Gallery list ↔ Mirror**: the list is compared with the Wallpaper files on
-  disk in both directions (missing / extra), which is what makes a Mirror gap
-  visible.
+- **Gallery list ↔ Mirror**: the list is compared with the complete Wallpaper
+  files on disk in both directions (missing / extra), which is what makes a
+  Mirror gap visible.
 - **Gallery list → Discovery**: one Run's URL set is the list, so
   `discovery.coverage` was always `1` when the list was read and `null` when it
   was not; #161 retired the key, because it could not vary (ADR 0018).
@@ -52,31 +54,32 @@
 
 ## Where things live
 
-| Concern                                  | File |
-|------------------------------------------|------|
-| The two roots                            | `src/core/app-root.ts` |
-| The composition root                     | `src/application/bootstrap.ts` (reads the configuration once, builds the client, the logger and the storage) |
-| Configuration (.env and `data/user.env`) | `src/infrastructure/config/config-read.ts` (the schema and the layered read), `src/infrastructure/config/config.ts` (the one read, and the value it returns) |
-| Data layout and its version marker       | `src/infrastructure/storage/data-layout.ts` |
-| The Gallery state file                   | `src/infrastructure/storage/gallery-state-file.ts` (the read/write mechanism) |
-| Logging                                  | `src/infrastructure/logging/logger.ts` |
-| The HTTP client                          | `src/infrastructure/http/http.ts` |
-| The pipeline's unit (ImageAsset)         | `src/core/assets/image-asset.ts` |
-| Wallpaper URL set / Site asset rules     | `src/core/wallpaper-url.ts` |
-| Gallery list request (site endpoint)     | `src/core/source/re1999/gallery-client.ts` |
-| Gallery list payload and completeness    | `src/core/source/re1999/gallery-schema.ts` |
-| Gallery state + Mirror gap               | `src/core/gallery/gallery-state.ts` |
-| Analysis/report                          | `src/core/report/report.ts` |
-| Run log reader and verdict               | `src/core/report/run-log.ts` |
-| Newest Run log and the file probe        | `src/core/run-log-file.ts` |
-| The pipeline contract (types only)       | `src/core/pipeline/stage.ts` |
-| Orchestration (RunService)               | `src/application/services/run.service.ts` |
-| The verdict's use case (VerdictService)  | `src/application/services/verdict.service.ts` |
-| The two CLI entries (glue)               | `src/interfaces/cli/main.ts`, `src/interfaces/cli/check-run.ts` |
-| The one command                          | `scripts/wallpaper.ts` (dispatches `run` or `check`) |
-| Discovery (the list → the Run's assets)  | `src/core/discovery/discovery.ts` |
-| Download                                 | `src/core/download/download.ts` |
-| The pre-commit branch guard              | `scripts/check-branch.mjs` |
+| Concern                                        | File |
+|------------------------------------------------|------|
+| The two roots                                  | `src/core/app-root.ts` |
+| The composition root                           | `src/application/bootstrap.ts` (reads the configuration once, builds the client, the logger and the storage, and binds the one atomic write) |
+| Configuration (.env and `data/user.env`)       | `src/infrastructure/config/config-read.ts` (the schema and the layered read), `src/infrastructure/config/config.ts` (the one read, and the value it returns) |
+| Data layout and its version marker             | `src/infrastructure/storage/data-layout.ts` |
+| The Gallery state file                         | `src/infrastructure/storage/gallery-state-file.ts` (the read/write mechanism) |
+| The one atomic non-log write                   | `src/infrastructure/storage/atomic-write.ts` |
+| Logging                                        | `src/infrastructure/logging/logger.ts` |
+| The HTTP client                                | `src/infrastructure/http/http.ts` |
+| The pipeline's unit (ImageAsset)               | `src/core/assets/image-asset.ts` |
+| Wallpaper URL set / Site asset / presence rule | `src/core/wallpaper-url.ts` |
+| Gallery list request (site endpoint)           | `src/core/source/re1999/gallery-client.ts` |
+| Gallery list payload and completeness          | `src/core/source/re1999/gallery-schema.ts` |
+| Gallery state + Mirror gap                     | `src/core/gallery/gallery-state.ts` |
+| Analysis/report                                | `src/core/report/report.ts` |
+| Run log reader and verdict                     | `src/core/report/run-log.ts` |
+| Newest Run log and the file probe              | `src/core/run-log-file.ts` |
+| The pipeline contract (types only)             | `src/core/pipeline/stage.ts` |
+| Orchestration (RunService)                     | `src/application/services/run.service.ts` |
+| The verdict's use case (VerdictService)        | `src/application/services/verdict.service.ts` |
+| The two CLI entries (glue)                     | `src/interfaces/cli/main.ts`, `src/interfaces/cli/check-run.ts` |
+| The one command                                | `scripts/wallpaper.ts` (dispatches `run` or `check`) |
+| Discovery (the list → the Run's assets)        | `src/core/discovery/discovery.ts` |
+| Download                                       | `src/core/download/download.ts` |
+| The pre-commit branch guard                    | `scripts/check-branch.mjs` |
 
 The tests mirror the modules they test under `tests/src/`, under the same
 directories as `src/`; the document tests under `tests/docs/` guard the committed

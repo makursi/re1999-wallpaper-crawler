@@ -91,13 +91,17 @@ _Avoid_: delta, growth, 新增
 
 **Mirror (镜像)**:
 The local copy of the gallery — the Wallpaper files in `<data>/images/`, under
-the user's data directory rather than the program's (ADR 0019).
+the user's data directory rather than the program's (ADR 0019). A file counts as
+a Wallpaper the owner has only when it is complete: its final name exists and it
+holds at least one byte (#172).
 _Avoid_: library, collection, dataset
 
 **Mirror gap (镜像缺口)**:
 A difference between the Gallery list and the Mirror: `missingFromDisk`
-(official entries with no local file) or `extraOnDisk` (local files the list
-does not contain — retired art, or junk the filter let through).
+(official entries with no complete file — a 0-byte file counts as missing) or
+`extraOnDisk` (complete local files the list does not contain — retired art, or
+junk the filter let through). A 0-byte file the list does not name is not extra:
+it is not a Wallpaper (#172).
 _Avoid_: diff, drift
 
 **Discovery coverage (覆盖率)**:
@@ -112,16 +116,24 @@ _Avoid_: hit rate, recall
 
 **Download**:
 The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
-writes its file to disk.
+hands the bytes to the storage mechanism, which puts them on disk under the
+asset's file name. A file already there is skipped only when it is complete; a
+0-byte file is fetched again, and the Run logs one untracked warning naming what
+it repaired (#172).
 _Avoid_: fetching, saving
 
 **Download outcome**:
 The classification of one attempted download — `ok`, `skipped`, or `failed`.
+A repaired empty file is `ok`, because the Run did fetch it this time.
 _Avoid_: result, status
 
 **Content-hash skip**:
-Skipping a download because a file with the same name already exists on disk.
-CDN filenames embed a content hash, so same name means same content.
+Skipping a download because a complete file with the same name is already on
+disk: its final name exists and it holds at least one byte. CDN filenames embed
+a content hash, so same name means same content: a Wallpaper file only ever
+appears under its final name once its bytes are written, because Download hands
+them to the atomic write (#170–#171). A 0-byte file is therefore not skipped; it
+is downloaded again (#172).
 _Avoid_: dedup, existing-file check
 
 **403 retry**:
@@ -209,6 +221,24 @@ and never deletes; moving or removing it is the owner's act
 (docs/adr/0019, docs/adr/0025).
 _Avoid_: storage, workspace, user folder
 
+**Complete file**:
+The state a Wallpaper file is in when its final name exists and it is non-empty.
+That is the one meaning of presence (#172): the content-hash skip, the Mirror gap
+and the check command's file probe all demand it, so a 0-byte file is absent. A
+non-empty truncated file is still "complete" to this program — telling it from a
+small image needs the file's bytes, and magic-byte validation is an open
+decision (`docs/notes/atomic-write.md`, Open).
+_Avoid_: valid image, verified image, intact file (this program reads no bytes)
+
+**Partial file**:
+A file a write did not finish. It never carries a Wallpaper's name: an atomic
+write goes to a hidden temporary sibling named `.<final name>.<unique token>.part`
+and reaches the final name only through a rename, so a partial file waits under
+that temporary name, invisible to the Mirror's file list and size, for the owner
+to remove. The program never deletes it.
+_Avoid_: temp file, incomplete file, .part file (the suffix is one property of the
+name, not the term)
+
 ## Architecture
 
 ### The Gallery list is Discovery (the core principle)
@@ -231,8 +261,9 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ### Download pipeline
 
-1. Download in parallel batches of `BATCH_SIZE`; skip files that already exist
-   (Content-hash skip). No session cookie is sent.
+1. Download in parallel batches of `BATCH_SIZE`; skip files that are already
+   complete — the final name exists and the file is non-empty (Content-hash
+   skip). A 0-byte file is downloaded again. No session cookie is sent.
 2. On 403, retry once with full browser headers (403 retry).
 3. Summarize ok / skipped / failed + total size on disk, then refresh the
    Gallery state from the same list: compare it with the Mirror and record the

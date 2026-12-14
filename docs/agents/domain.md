@@ -42,7 +42,7 @@ source tree, and don't create one to match a template.
 │   ├── application/        ← the use cases and the composition root
 │   ├── core/               ← the rules
 │   │   ├── discovery/      ← the Gallery list, turned into the Run's ImageAssets
-│   │   ├── download/       ← consumes the ImageAssets, writes files
+│   │   ├── download/       ← consumes the ImageAssets, hands the bytes to the storage write
 │   │   ├── gallery/        ← the Gallery state and the mirror check, cross-Run memory
 │   │   └── report/         ← pure analysis: metrics, defects, the Run report
 │   └── infrastructure/     ← the mechanisms: http, config, logging, storage

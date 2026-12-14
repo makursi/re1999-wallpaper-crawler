@@ -3,9 +3,10 @@
 // The two facts the check command's service
 // (`src/application/services/verdict.service.ts`) reads from the Run log
 // directory: which `run-*.jsonl` (or legacy `save-wallpapers-*.jsonl`) is
-// newest, and whether a claimed new file is on disk with a non-zero size. The
-// verdict is `assessRun`'s and the probe is one of its *inputs*, so the reading
-// and the verdict name the same log.
+// newest, and whether a claimed new file is present by the one Wallpaper
+// presence rule (`src/core/wallpaper-url.ts`). The verdict is `assessRun`'s and
+// the probe is one of its *inputs*, so the reading and the verdict name the same
+// log.
 //
 // It lives at the `src/core/` root on purpose: `src/core/report/**` is pure and keeps the
 // filesystem out of the verdict; this module is where that reading happens.
@@ -15,6 +16,7 @@ import * as path from 'node:path'
 
 import type { FileProbe } from './report/run-log.js'
 import { logRunIdOf } from './report/run-log.js'
+import { isPresentWallpaperFile } from './wallpaper-url.js'
 
 /**
  * The newest Run log's name in `dir`, or `null` when there is none.
@@ -60,13 +62,17 @@ export function newestRunLogPath(dir: string): string | null {
  * The file probe the check command uses: a Run report's claimed new file is a
  * Wallpaper filename, named the way Download names them (ADR 0004 / the Mirror
  * check), so the probe resolves it inside the Mirror rather than re-deriving
- * anything from a URL. It counts only with a non-zero size, so an empty file
- * left by a failed write is not "the file arrived".
+ * anything from a URL. It shares `isPresentWallpaperFile` instead of restating
+ * the rule: an empty file left by a failed write, or a hidden temporary name,
+ * is not "the file arrived".
  */
 export function createFileProbe(imagesDir: string): FileProbe {
   return filename => {
     try {
-      return fs.statSync(path.join(imagesDir, filename)).size > 0
+      return isPresentWallpaperFile({
+        name: filename,
+        bytes: fs.statSync(path.join(imagesDir, filename)).size,
+      })
     } catch {
       return false
     }

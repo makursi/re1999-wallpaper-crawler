@@ -22,7 +22,7 @@ export interface ImageAsset {
   id: number
   /** The site's URL for the image, exactly as the Gallery list names it. */
   url: string
-  /** The basename Download writes and the Mirror compares, `wallpaperNameOf(url)`. */
+  /** The basename Download puts the bytes under and the Mirror compares, `wallpaperNameOf(url)`. */
   filename: string
   /** The Gallery category, when a stage can answer one; declared, not invented. */
   category?: string

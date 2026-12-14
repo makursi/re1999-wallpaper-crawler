@@ -7,7 +7,7 @@
 //   1. Discovery — ask the site's own Gallery list and turn it into the Run's
 //      `ImageAsset` set (the request is the Run's Discovery, ADR 0018).
 //   2. Download — parallel batches into the Mirror, with the content-hash skip
-//      and the 403 retry unchanged.
+//      (a complete file only) and the 403 retry.
 //   3. Report — the Gallery state refresh, the report itself and one warning
 //      per defect it found.
 //
@@ -21,6 +21,7 @@
 // fact — is the storage mechanism's, asked for by the entry after the Run.
 
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 import type { Logger } from 'pino'
 
@@ -36,6 +37,7 @@ import { buildRunReport, classifyOutcomes } from '../../core/report/report.js'
 import type { GalleryFetch } from '../../core/source/re1999/gallery-client.js'
 import { fetchGalleryList } from '../../core/source/re1999/gallery-client.js'
 import type { GalleryList } from '../../core/source/re1999/gallery-schema.js'
+import type { WallpaperFileSighting } from '../../core/wallpaper-url.js'
 import type { LoadedConfig, RunBootstrap } from '../bootstrap.js'
 
 // A caller reaches the report's type through the service it calls, so an entry
@@ -131,14 +133,15 @@ const downloadStage: Stage<DownloadInput, DownloadOutcome[]> = {
   async run({ assets }, context) {
     context.logger.info('2. Downloading images...')
     fs.mkdirSync(context.imagesDir, { recursive: true })
-    return downloadBatch(
+    return downloadBatch({
       assets,
-      context.imagesDir,
-      context.batchSize,
-      context.site,
-      context.logger,
-      context.http,
-    )
+      destDir: context.imagesDir,
+      batchSize: context.batchSize,
+      site: context.site,
+      logger: context.logger,
+      fetchImpl: context.http,
+      writeFile: context.writeFile,
+    })
   },
 }
 
@@ -154,6 +157,10 @@ interface ReportInput {
  * Refresh the cross-run gallery state from the official list: what is new since
  * the previous Run, and how the mirror compares to the list. A failure to
  * persist must not cost the Run its report, so it only warns.
+ *
+ * This is the use-case side of the Mirror gap: it reads the directory and each
+ * entry's size and hands both to the rule, which owns what "present" means. An
+ * entry whose size cannot be read reads absent instead of failing the report.
  */
 function refreshGalleryStats(
   context: RunContext,
@@ -163,7 +170,7 @@ function refreshGalleryStats(
   const previous = context.galleryState.read()
   if (list === null) return unavailableGalleryStats(previous)
 
-  const diskFiles = fs.existsSync(context.imagesDir) ? fs.readdirSync(context.imagesDir) : []
+  const diskFiles = readMirrorFiles(context.imagesDir)
   const { state, stats } = mergeGalleryStats(previous, { list, diskFiles }, context.meta.runId, at)
   try {
     context.galleryState.write(state)
@@ -171,6 +178,23 @@ function refreshGalleryStats(
     context.logger.warn({ err: errorMessage(err) }, 'failed to persist gallery state')
   }
   return stats
+}
+
+/**
+ * Every entry in the Mirror with its size, or none when the Mirror is not there.
+ * An entry that vanishes or cannot be read between the listing and the stat
+ * reads absent (`bytes: null`) instead of aborting the report: the Run log must
+ * keep its `run_report`.
+ */
+function readMirrorFiles(imagesDir: string): WallpaperFileSighting[] {
+  if (!fs.existsSync(imagesDir)) return []
+  return fs.readdirSync(imagesDir).map(name => {
+    try {
+      return { name, bytes: fs.statSync(path.join(imagesDir, name)).size }
+    } catch {
+      return { name, bytes: null }
+    }
+  })
 }
 
 /** One warning per defect the report found, after the report is the Run's record. */
@@ -254,6 +278,7 @@ export async function executeRun({
   logger,
   http,
   storage,
+  writeFile,
 }: RunBootstrap): Promise<RunReport> {
   const { meta, snapshot } = newRunMeta(config)
   logger.info(
@@ -266,6 +291,7 @@ export async function executeRun({
     meta,
     logger,
     http,
+    writeFile,
     site: { baseOrigin: config.baseOrigin, userAgent: config.userAgent },
     imagesDir: config.imagesDir,
     batchSize: config.batchSize,
