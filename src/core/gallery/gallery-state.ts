@@ -14,6 +14,7 @@
 
 import type { GalleryList } from '../source/re1999/gallery-schema.js'
 import { officialNamesOf } from '../source/re1999/gallery-schema.js'
+import type { WallpaperFileSighting } from '../wallpaper-url.js'
 import { isPresentWallpaperFile, wallpaperNameOf } from '../wallpaper-url.js'
 
 export const GALLERY_STATE_VERSION = 1
@@ -42,25 +43,17 @@ export interface GalleryStats {
   mirror: { missingFromDisk: MirrorGap; extraOnDisk: MirrorGap } | null
 }
 
-/**
- * One file the Mirror's directory read found. The byte count travels with the
- * name because presence is not an existence test any more (#172): the rule
- * module decides which entries are Wallpapers, and the use case only reads a
- * directory and each entry's size.
- */
-export interface MirrorFile {
-  name: string
-  /** The file's size in bytes; a 0-byte file is not a Wallpaper the owner has. */
-  bytes: number
-}
-
 export interface GallerySnapshot {
   list: GalleryList
   /**
-   * Every entry in `images/` with its byte count. Dotfiles (the state file, a
-   * leftover temporary file) are ignored by the rule, not by the reader.
+   * Every entry in `images/` with its byte count (`bytes: null` when it could
+   * not be read). The byte count travels with the name because presence is not
+   * an existence test any more (#172): the rule module decides which entries are
+   * Wallpapers, and the use case only reads a directory and each entry's size.
+   * Dotfiles (the state file, a leftover temporary file) are ignored by the
+   * rule, not by the reader.
    */
-  diskFiles: readonly MirrorFile[]
+  diskFiles: readonly WallpaperFileSighting[]
 }
 
 /**
@@ -98,7 +91,6 @@ export function mergeGalleryStats(
   const extra = diskFiles
     .filter(file => isPresentWallpaperFile(file) && !officialNames.has(file.name))
     .map(file => file.name)
-    .toSorted()
 
   return {
     state: {

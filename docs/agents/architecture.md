@@ -23,7 +23,7 @@ src/                             — the program's source root (a layout, not a 
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
 │   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger, HTTP client and atomic write for a Run (exercised by the end-to-end command test)
 │   └── services/
-│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; the Gallery-state refresh reads the Mirror's names and sizes and hands them to the rule (exercised by the end-to-end command test)
+│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; the Gallery-state refresh reads the Mirror's names and sizes (an unreadable entry reads absent, so the log still gets its report) and hands them to the rule (exercised by the end-to-end command test)
 │       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
 ├── core/                        — the rules: no rule module reads a configuration, writes a file of its own accord, or imports application/ or infrastructure/
 │   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
@@ -38,7 +38,7 @@ src/                             — the program's source root (a layout, not a 
 │   ├── download/
 │   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired — no session, 403 retry (unit-tested)
 │   ├── gallery/
-│   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the snapshot carries each directory entry's name and byte count, so the rule decides presence (unit-tested)
+│   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
 │   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport (unit-tested)
 │   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)

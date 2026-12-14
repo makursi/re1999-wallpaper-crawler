@@ -49,7 +49,7 @@ pnpm wallpaper run
 ========================================
 ```
 
-中途停下再运行也没关系：`data/images/` 里已有的文件会跳过。CDN 文件名带内容哈希，同名即同内容。
+中途停下再运行也没关系：`data/images/` 里已有的完整文件会跳过，0 字节的文件会重新下载修复。CDN 文件名带内容哈希，同名即同内容。
 
 ## 检查最近一次运行
 
@@ -98,7 +98,7 @@ pnpm wallpaper check
 
 1. 读官方清单（`src/core/source/re1999/gallery-client.ts`）：一次请求拿到全部条目和总数。
 2. 生成待下载的地址集合（`src/core/discovery/discovery.ts`）：去重后的壁纸地址。
-3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，存在的文件跳过，403 重试一次。
+3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，完整的文件跳过，0 字节的文件重新下载，403 重试一次。
 4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm wallpaper check` 从同一份日志读回来。
 
 这四步由 `src/application/services/run.service.ts` 串起来，命令入口在 `src/interfaces/cli/`。

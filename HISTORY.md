@@ -949,9 +949,10 @@
 - #171 先红后绿：失败路径测试先对着旧签名跑，多传的写函数被忽略、文件照常落盘、outcome 仍是 `ok`，失败行 `AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`；改成注入后同一测试转绿，「写函数收到的最终路径与字节」与「目录里没有最终名」「成功下载后目录里只有最终名」都有断言。
 - 四件套（#171 后）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 235 tests**（#170 后 27 / 234，新增 1 条）。
 - #172 先红后绿：end-to-end 修复用例先对着旧代码跑，预置的 0 字节文件被 skip、报告是 `{ total: 2, ok: 1, skipped: 1 }`，失败行 `AssertionError: expected { total: 2, ok: 1, skipped: 1, …(13) } to match object { total: 2, ok: 2, skipped: +0, …(1) }`；单元层同时先红：0 字节 `downloadOne` 仍然 `skipped`（`expected [] to have a length of 1 but got +0`）、批量没有修复告警（`expected [ 'skipped', 'skipped' ] to deeply equal [ 'ok', 'skipped' ]`）、镜像缺口把 0 字节算作存在与 `extra`。实现后同一组转绿；e2e 断言文件持有 stub 的字节、目录里没有 `.part`、报告 `{ total: 2, ok: 2, skipped: 0, failed: 0 }`、`mirrorGap { missing: 0, extra: 0 }`、`emptyFiles: []`，且 Run log 里恰有一条无 `type` 的修复告警点名该文件。
-- 四件套（#172 后）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 242 tests**（#171 后 27 / 235，新增 7 条）。
+- 四件套（#172 后 + 复核修正）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 244 tests**（#171 后 27 / 235，新增 9 条）。
 - 临时名三条性质从 Mirror 一侧也有断言：一次真实失败的写留下的 `.<name>.<uuid>.part` 不进 `mergeGalleryStats` 的缺口、不被 `isWallpaperFile` 认作壁纸、不进 `mirrorSizeBytes` 的总量；两次失败写留下两个不同的名字，形状符合文档。
 - 现有 Mirror（1095 files / 2.2 GB）没有小于 400 KB 的文件，也没有 0 字节文件，所以这次修复不纠正任何现存损坏；它改变的是下一次中断的 Run 会留下什么。
+- 复核修正（两轴 review）：Mirror 的目录读逐项容错（`stat` 失败读作缺失，报告仍写出 `run_report`）、补一条「旧普通文件旁观」的原子写用例（Proxy 载荷在临时文件打开前被拒：旧字节不变、无 `.part`），并订正 README 与 `CONTEXT-MAP.md` 的跳过/存在措辞。
 
 **教训**：
 
