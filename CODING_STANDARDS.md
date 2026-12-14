@@ -32,8 +32,10 @@ below is about it.
 
 ## The rule no guardrail can enforce
 
-A diff that changes behaviour updates the live prose that describes it — module
-headers, architecture lines, injected-contract comments, check-script comments.
+A diff that changes behaviour updates the live prose that describes it — the code
+prose (module headers, architecture lines, injected-contract comments,
+check-script comments) and the live documents: `README.md`, `CONTEXT.md`,
+`CONTEXT-MAP.md`, `docs/agents/architecture.md` and the save-images runbook.
 
 Types, lint and format are checked; whether a sentence is still true is not. The
 live prose is present-tense: it says what the code does now. When the diff
@@ -54,7 +56,7 @@ The distinction is time, not file type:
 - **A dated record** describes the tree then, so a moved file stays quoted as it
   was.
 
-A review reports a stale module header, architecture line, injected-contract
-comment or check-script comment as a finding. It does not report a `HISTORY.md`
-entry or an older ADR that names a path which no longer exists: that record is
-doing its job.
+A review reports a stale item of that live surface — a module header, an
+architecture line, an injected-contract comment, a check-script comment, or one
+of those documents — as a finding. It does not report a `HISTORY.md` entry or an
+older ADR that names a path which no longer exists: that record is doing its job.
