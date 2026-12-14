@@ -55,8 +55,9 @@ src/                             — the program's source root (a layout, not a 
     ├── logging/
     │   └── logger.ts            — pino: pretty console + synchronous JSONL Run log, with the level injected (ADR 0007) (unit-tested)
     └── storage/
-        ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker, and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
-        ├── gallery-state-file.ts — the Gallery state file's read and write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
+        ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted (unit-tested)
+        ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker (written through the atomic write), and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
+        ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
         └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
@@ -96,6 +97,7 @@ tests/                       — mirrors the sources it tests
 │       ├── logging/
 │       │   └── logger.test.ts
 │       └── storage/
+│           ├── atomic-write.test.ts — the write's observable state: a final name only through the rename, an existing target replaced, a failure leaves it untouched and its temporary file behind, and the name's three properties read from the Mirror's side
 │           ├── data-layout.test.ts
 │           ├── gallery-state-file.test.ts
 │           └── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
