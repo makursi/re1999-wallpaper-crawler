@@ -7,8 +7,9 @@
 // name held exactly as it was — nothing, or an older file. Nothing is ever
 // deleted: a half-written temporary file is left for the owner.
 //
-// The Gallery state file and the layout marker are its first consumers;
-// Download is the one non-log write still to adopt it (#171).
+// The Gallery state file and the layout marker are its first consumers (#170);
+// Download is its third, receiving it as an injected function beside the HTTP
+// client (#171).
 //
 // The temporary name is `.` + the final name + `.` + a unique token (a random
 // UUID) + `.part`, and all three properties are load-bearing:

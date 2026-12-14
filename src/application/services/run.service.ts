@@ -131,14 +131,15 @@ const downloadStage: Stage<DownloadInput, DownloadOutcome[]> = {
   async run({ assets }, context) {
     context.logger.info('2. Downloading images...')
     fs.mkdirSync(context.imagesDir, { recursive: true })
-    return downloadBatch(
+    return downloadBatch({
       assets,
-      context.imagesDir,
-      context.batchSize,
-      context.site,
-      context.logger,
-      context.http,
-    )
+      destDir: context.imagesDir,
+      batchSize: context.batchSize,
+      site: context.site,
+      logger: context.logger,
+      fetchImpl: context.http,
+      writeFile: context.writeFile,
+    })
   },
 }
 
@@ -254,6 +255,7 @@ export async function executeRun({
   logger,
   http,
   storage,
+  writeFile,
 }: RunBootstrap): Promise<RunReport> {
   const { meta, snapshot } = newRunMeta(config)
   logger.info(
@@ -266,6 +268,7 @@ export async function executeRun({
     meta,
     logger,
     http,
+    writeFile,
     site: { baseOrigin: config.baseOrigin, userAgent: config.userAgent },
     imagesDir: config.imagesDir,
     batchSize: config.batchSize,

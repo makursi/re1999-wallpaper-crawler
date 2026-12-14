@@ -96,9 +96,9 @@ function urlOf(url: string): URL | null {
 }
 
 /**
- * The basename Download writes to disk for a URL — decoded, query and hash
- * dropped. Both the Site asset rules and the Gallery mirror check key on it, so
- * "the same image" means the same string wherever it is compared.
+ * The basename Download hands to the atomic write for a URL — decoded, query and
+ * hash dropped. Both the Site asset rules and the Gallery mirror check key on it,
+ * so "the same image" means the same string wherever it is compared.
  */
 export function wallpaperNameOf(url: string): string {
   const withoutQuery = url.split('?')[0].split('#')[0]

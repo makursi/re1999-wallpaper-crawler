@@ -21,22 +21,22 @@ src/                             — the program's source root (a layout, not a 
 │       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
 │       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
-│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger and HTTP client for a Run (exercised by the end-to-end command test)
+│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger, HTTP client and atomic write for a Run (exercised by the end-to-end command test)
 │   └── services/
 │       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report (exercised by the end-to-end command test)
 │       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
-├── core/                        — the rules: no rule module reads a configuration, and none imports application/ or infrastructure/
+├── core/                        — the rules: no rule module reads a configuration, writes a file of its own accord, or imports application/ or infrastructure/
 │   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
 │   ├── wallpaper-url.ts         — the Wallpaper URL set's vocabulary: isImageUrl, wallpaperNameOf, isWallpaperFile, Site asset rules, splitWallpaperUrls (unit-tested; the rules are vocabulary now, off the Run's path — ADR 0018)
 │   ├── run-log-file.ts          — the newest Run log's name and the file probe, the check command's filesystem input (unit-tested)
 │   ├── pipeline/
 │   │   └── stage.ts             — the pipeline contract, types only: Stage<I, O> and RunContext; no registry, no executor
 │   ├── assets/
-│   │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download writes; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
+│   │   └── image-asset.ts       — the pipeline's unit: ImageAsset carries the Gallery's own id, the URL and the file name Download puts the bytes under; category/mimeType/bytes are declared and kept absent, and there is no status (unit-tested)
 │   ├── discovery/
 │   │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
 │   ├── download/
-│   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets with an injected client and site inputs, no session, 403 retry (unit-tested)
+│   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here — no session, 403 retry (unit-tested)
 │   ├── gallery/
 │   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the file they live in is infrastructure/storage/gallery-state-file.ts (unit-tested)
 │   ├── report/
@@ -55,7 +55,7 @@ src/                             — the program's source root (a layout, not a 
     ├── logging/
     │   └── logger.ts            — pino: pretty console + synchronous JSONL Run log, with the level injected (ADR 0007) (unit-tested)
     └── storage/
-        ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted (unit-tested)
+        ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted; the Gallery state, the layout marker and Download write through it (unit-tested)
         ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker (written through the atomic write), and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
         ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
         └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)

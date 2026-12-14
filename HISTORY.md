@@ -927,9 +927,9 @@
 
 ---
 
-### 2026-12-14 — 写入变成原子的：一个机制保护两个状态文件（spec #165 / 票 #170）
+### 2026-12-14 — 写入变成原子的：一个机制保护两个状态文件（spec #165 / 票 #170–#172）
 
-**触因**：Mirror 的承诺是「1095 个壁纸文件、2.2 GB 的本地副本」，而它只在每次写入都完成时成立。下载的字节原来直接落在壁纸的最终名上：磁盘写满、进程被杀、机器在批次中途关机，都会在真名字下留一个短文件，而三个读者都相信这个名字——Content-hash skip 永远跳过它，Mirror gap 把它算作存在，`emptyFiles` 只抓同一轮里的 0 字节。另外两个非日志写入同形不同伤：半写的 Gallery state 被读成「还没有可用记录」，Run 把自己当首轮、丢掉 new-since-last-Run 基线；半写的 layout 标记被读成非法，程序拒绝启动，等人手工修一个九字节文件。#165 因此把「壁纸文件的最终名意味着下载已完成」立为不变式；本票落地下半截——一个原子写机制，以及它保护的两个状态文件。
+**触因**：Mirror 的承诺是「1095 个壁纸文件、2.2 GB 的本地副本」，而它只在每次写入都完成时成立。下载的字节原来直接落在壁纸的最终名上：磁盘写满、进程被杀、机器在批次中途关机，都会在真名字下留一个短文件，而三个读者都相信这个名字——Content-hash skip 永远跳过它，Mirror gap 把它算作存在，`emptyFiles` 只抓同一轮里的 0 字节。另外两个非日志写入同形不同伤：半写的 Gallery state 被读成「还没有可用记录」，Run 把自己当首轮、丢掉 new-since-last-Run 基线；半写的 layout 标记被读成非法，程序拒绝启动，等人手工修一个九字节文件。#165 因此把「壁纸文件的最终名意味着下载已完成」立为不变式；本迭代先落地下半截——一个原子写机制、它保护的两个状态文件，以及接收它的 Download（#170–#171），三个读者共用一个「存在」定义的部分留给 #172。
 
 **决策**：
 
@@ -937,13 +937,16 @@
 - **临时名 `.` + 最终名 + `.` + 随机 UUID + `.part`，三条性质都是决定**。前导点让 Mirror 的文件清单忽略它；`.part` 让壁纸文件判据（按扩展名）忽略它，因而不进 Mirror 总量；唯一 token 让两个并发 Run 不会复用同一个临时文件、把对方的半截文件 rename 到位。改动任一条，下一次中断的 Run 就会报出假的 Mirror 缺口、假的 Mirror 大小，或一个损坏的文件。
 - **不 fsync**。本类故障是进程内没写完的写（被杀、磁盘满、抛错），同步写 + rename 已覆盖；断电是另一种故障模式，一千个文件各付一次 flush 不值这个价，且 ADR 0007 已用同一理由否决过 `fsync: true`。
 - **失败不提交，临时文件留在原地**。程序永不删除；半截文件归 owner 处理，三条性质保证它不进入 Mirror 的算术。
-- **范围**：只切这两个状态文件。Download 的 `fs.writeFileSync` 留给 #171 换成注入的写函数；Run 日志的同步写不动（ADR 0007）；迁移用的目录 rename 不经过本机制（它是目录不是载荷）；不加 report 键、不加 defect、不删任何临时文件。
+- **Download 改用注入的写**（#171）。`downloadBatch` / `downloadOne` / `downloadFile` 的输入各收成一个对象（batch 是 `{ assets, destDir, batchSize, site, logger, fetchImpl, writeFile }`，逐层收窄到机制三件套），写函数由组合根绑定 `writeFileAtomically`，经 `RunBootstrap` → `RunContext` → `RunService` 下发；`src/core/download/download.ts` 此后没有任何写文件的调用，只保留 `existsSync` / `statSync` 两个读，规则层因此没有任何模块自己写文件。`CONTEXT.md` 的 `Content-hash skip` 补上它依赖的前提：最终名只由 rename 创建，所以同名即同内容。
+- **范围**：#170 切两个状态文件，#171 切 Download 的写；Run 日志的同步写不动（ADR 0007）；迁移用的目录 rename 不经过本机制（它是目录不是载荷）；不加 report 键、不加 defect、不删任何临时文件。#172 的「存在」判据与 0 字节修复尚未落地。
 - **记录**：`docs/notes/atomic-write.md` 写问题、已定、开放与被否决（点名 2026-10-20 / #51 的「固定名副本 + 原子写」旧否决，并解释为什么那个理由不迁移到并发批写 2 GB Mirror 的场景，同时记下 fsync 与临时文件清理为否决、图像 magic-byte 校验为开放）；`CONTEXT.md` 的 Data 段加 `Partial file`；`docs/agents/architecture.md` 加模块行与测试行。不加 ADR。
 
 **验证**：
 
 - 先红后绿（TDD）：`atomic-write.test.ts` 对着「直接 `writeFileSync`」的替身跑，**6 条里红 4 条**，失败行 `AssertionError: expected [] to deeply equal [ StringMatching{…} ]`——rename 失败后应有一个 `.<final>.<uuid>.part`，直接写却一个都没有；换成临时文件 + rename 后 6/6 绿。同一轮里 Gallery state「写两次替换旧文件、目录只剩一个名字」与 layout 标记「成功后数据根只有 layout.json」也转绿。
 - 四件套：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 234 tests**（基线 26 / 225，新增 9 条）。
+- #171 先红后绿：失败路径测试先对着旧签名跑，多传的写函数被忽略、文件照常落盘、outcome 仍是 `ok`，失败行 `AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`；改成注入后同一测试转绿，「写函数收到的最终路径与字节」与「目录里没有最终名」「成功下载后目录里只有最终名」都有断言。
+- 四件套（#171 后）：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 235 tests**（#170 后 27 / 234，新增 1 条）。
 - 临时名三条性质从 Mirror 一侧也有断言：一次真实失败的写留下的 `.<name>.<uuid>.part` 不进 `mergeGalleryStats` 的缺口、不被 `isWallpaperFile` 认作壁纸、不进 `mirrorSizeBytes` 的总量；两次失败写留下两个不同的名字，形状符合文档。
 - 现有 Mirror（1095 files / 2.2 GB）没有小于 400 KB 的文件，也没有 0 字节文件，所以这次修复不纠正任何现存损坏；它改变的是下一次中断的 Run 会留下什么。
 
@@ -953,6 +956,8 @@
 - **临时名是契约的一部分。** 前导点、`.part`、唯一 token 各挡一个读者；把它们当风格改掉，故障会以「假的镜像缺口」「假的镜像大小」或「并发覆盖」的形式出现在很远的地方。
 - **旧否决要按它的对象重读。** #51 否决的是「构建产物只复制一次、Run 已串行化」下的固定名副本，不是「2 GB Mirror 并发批写」下的原子写；窗口、失败模式和读者一起换掉，结论就变了，所以要在笔记里点名旧决定，而不是绕开它。
 - **失败路径只能用真文件系统证明。** ESM 的 `node:fs` 命名空间不能 spy，所以用目录占据最终名、用缺失目录造真实失败；这样「最终名未动」「临时文件留在原地」都是可观察事实，而不是对 mock 的断言。
+- **注入一个机制，也是给它的失败路径开一个测试口。** 旧签名多传的写函数会被静默忽略，文件照常落盘、outcome 还是 `ok`；把写收进分组对象的 `writeFile` 后，一个抛错的假写就能证明「failed + 最终名不存在」，不必伪造磁盘满。
+- **模块头是契约，写移走就要同 PR 改。** `download.ts` 的头、`atomic-write.ts` 里「Download 仍待接入」、架构树的三行和 `CONTEXT.md` 的 Download 词条都在同一次提交里才没有留下假话；规则层那句「不写文件」也只有在写真的移走之后才能写进文档。
 
 ---
 

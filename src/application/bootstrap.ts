@@ -23,6 +23,7 @@
 import process from 'node:process'
 
 import { dataRootOf, resolveAppRoot } from '../core/app-root.js'
+import type { DownloadWrite } from '../core/download/download.js'
 import type { GalleryState } from '../core/gallery/gallery-state.js'
 import { isWallpaperFile } from '../core/wallpaper-url.js'
 import type { LoadedConfig } from '../infrastructure/config/config.js'
@@ -31,6 +32,7 @@ import type { HttpClient } from '../infrastructure/http/http.js'
 import { createHttpClient } from '../infrastructure/http/http.js'
 import type { Logger } from '../infrastructure/logging/logger.js'
 import { createLogger } from '../infrastructure/logging/logger.js'
+import { writeFileAtomically } from '../infrastructure/storage/atomic-write.js'
 import type { LegacyMove } from '../infrastructure/storage/data-layout.js'
 import { DataLayoutError, ensureDataLayout } from '../infrastructure/storage/data-layout.js'
 import {
@@ -68,6 +70,8 @@ export interface RunBootstrap extends Bootstrapped {
   logger: Logger
   /** The HTTP client the Gallery request and Download call, constructed once here. */
   http: HttpClient
+  /** The one atomic write, bound here: Download hands it the bytes it fetched. */
+  writeFile: DownloadWrite
 }
 
 // The types a caller receives, re-exported so an entry imports the composition
@@ -115,6 +119,7 @@ export function bootstrapRun(): RunBootstrap {
     ...bootstrapped,
     logger: createLogger(bootstrapped.config.logDir, bootstrapped.config.logLevel),
     http: createHttpClient(),
+    writeFile: writeFileAtomically,
   }
 }
 
