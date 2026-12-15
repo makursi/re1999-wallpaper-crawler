@@ -270,7 +270,7 @@ describe('downloadFile', () => {
     })
   })
 
-  it.each([500, 502, 503, 504])(
+  it.each([500, 501, 502, 503, 504, 599])(
     'treats a %i as transient and gives it one more attempt',
     async status => {
       const dest = path.join(scratch(), 'a.jpg')
@@ -645,6 +645,23 @@ describe('downloadOne', () => {
     // The persisted class, not just the 403 one, feeds the report's
     // `persistentFailures`.
     expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('keeps retried on a second attempt that ends in a permanent class', async () => {
+    const dir = scratch()
+    // The first attempt was transient, so one more was tried; that attempt met
+    // a 404. `retried` records the attempt, not the class of its failure.
+    const { fetchImpl, calls } = scripted(503, 404)
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(calls).toHaveLength(2)
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      class: 'http',
+      status: 404,
+      retried: true,
+    })
   })
 
   it('classifies an HTTP status failure as http', async () => {
