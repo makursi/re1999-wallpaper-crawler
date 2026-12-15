@@ -1212,6 +1212,34 @@
 
 ---
 
+### 2026-12-15 — owner 的断言：`asserted` 与名字历史并列，仍计数仍归类（spec #185 / 票 #188）
+
+**触因**：#185 的一次性桥——那三个 prompting 本工作的文件（978、979、980）在名字历史开始前就已下架，程序自己的记录永远无法证明它们曾是官方条目。没有断言时它们只能留在 unknown 桶里，这对 owner 是个反复被问的误读。`#186` 已落地 `names`、五桶与报告键；本票补上 owner 的 `asserted` 字段：每次 Run 原样保留，计入 ever-listed，今天清单不命名时归类为 retired，而不是忽略列表，也不是从文件名前导数字猜 id。判词（#187）仍不在本分支范围，extra 仍按 `explained`。
+
+**决策**：
+
+- **状态加 `asserted`，与观测分开保存**：`GalleryState` 在 `ids`、`names` 旁新增 `asserted: string[]`；读侧可选，旧状态缺字段读作 `[]`，不升 `GALLERY_STATE_VERSION`，非法数组形状仍读作「还没有可用记录」。`mergeGalleryStats` 把上一轮的 `asserted` 原样写回——同样的名字、同样的顺序，不并进 `names`、不排序、不修剪、不转成忽略列表，让断言的来源在状态里始终可见。一次 Run 的写入因此绕不过它。
+- **五桶与账一起算进断言**：`classifyMirror` 增加 `assertedNames` 参数，与历史名字合并成 ever-listed 的候选集；`retiredPresent` / `retiredAbsent` 同时覆盖「早先清单命名」与「owner 断言」，`unknown` 显式排除已断言的名字。`mergeGalleryStats` 的 `everListed` 取上一轮 `names`、上一轮 `asserted` 与今天清单名字的并集大小。断言文件在盘上出现在 `retiredOnDisk`（仍是 `extraOnDisk` 的子集），断言名字不在盘上出现在 `retiredMissingFromDisk`；不加报告键、不改 `missingFromDisk` / `extraOnDisk` / `defects.mirrorGap`。
+- **测试落在既有三个接缝**：状态规则（旧状态缺字段读空、断言计入 everListed、断言在盘/不在盘、unknown 排除断言、账恒等式）、状态文件（断言按 owner 顺序往返、旧文件缺字段读空、非数组形状拒收）、端到端（用 owner 的真实三个文件名作断言、临时 Mirror 里种一像素文件、stub 清单不命名它们，报告把它们都归入 retired 且 everListed = 5）。真实 `data/` 未动，owner 的本地编辑由 lead 在分支落地后做。
+- **文档与活散文**：runbook 新增「The one-time assertion」——等 Run 跑完、手工编辑 `data/images/.gallery-state.json`、把精确文件名追加进 `asserted`、不要从文件名前导数字推 id、不要改用忽略列表、下一次 Run 会报什么，以及「名字历史之前退役的文件在断言前保持 unknown」这一句；同时把 `everListed` 与 retired 桶的读法改成包含断言。`CONTEXT.md` 的 `Gallery state` / `Mirror gap` / `Retired entry` / `Unknown file` / `Ever listed`、`docs/notes/gallery-archive.md` 的已定/开放/记录段、`docs/agents/architecture.md` 的模块行与档案段、`ADR 0027` 去掉「once #188 lands」的未来时、`CONTEXT-MAP.md` 的两处所有权与关系句同步；笔记里「从文件名推 id」与被否的手工忽略列表保持原样，仍是拒绝项。
+
+**验证**：
+
+- 先红（只写测试、实现未动）：两个状态测试文件 **9 failed | 13 passed（22 条）**——`counts an asserted name in everListed and classifies it as retired` 中 `everListed` 得 1 不是 3（断言未被读进账）；`preserves the owner assertion unchanged through a Run` 的 `state.asserted` 为 `undefined`；分类器的五桶断言缺断言名字；状态文件的两个旧状态复合断言与断言往返都有 `asserted` 缺失/`undefined`（`expected undefined to deeply equal [...]`），原有精确状态断言也因不再写 `asserted` 而红。端到端新用例单独跑 **1 failed | 12 skipped**，第一处断言 `expected 2 to be 5`（`report.gallery.everListed`，断言未被计入）。
+- 实现后同一组：状态两文件 **22 passed**；端到端新用例 **1 passed**，随后全套端到端 **13/13 passed**；全套 **31 files / 335 tests** 全绿（#186 基线 31 / 329，新增 6 条：gallery-state 3、gallery-state-file 2、e2e 1）。#186 的旧测试与旧状态兼容断言保持绿。
+- 四件套：`pnpm fmt:check` 通过（74 files）、`pnpm lint` 0 warning 0 error（66 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **31 files / 335 tests** 全绿。
+- 没有做的：没有改判词或 check 打印（#187）；没有改报告形状；没有真跑真实站点，也没有编辑 owner 的真实 `data/`（local edit 留给 lead）；没有移动、删除、重命名任何图片文件。
+
+**教训**：
+
+- **断言是来源，不是观测。** 把 `asserted` 并进 `names` 会让状态再也说不清哪个名字是程序看见的、哪个是 owner 告诉它的；原样保留两者、只在分类时取并集，来源才能一直可见。
+- **新字段的兼容在读者，持续在写者。** 读侧缺字段默认空数组才不用升版本；写侧每次从上一轮原样拷回，才让一次手工编辑经得起此后每一轮 Run。
+- **断言面必须同时测「在盘」与「不在盘」两半。** 只测在盘会漏掉 `retiredMissingFromDisk`；只测分类不测 `unknown` 排除，可能把 owner 断言的文件又算成陌生文件。
+- **端到端用真实文件名、临时目录**：owner 的 978/979/980 名字进 stub 状态与一像素文件，才能证明报告按名字而不是按前导数字归类，同时一个字节也不碰真实 Mirror。
+- **活散文的未来时要在字段落地时改掉。** ADR 与笔记里的「once #188 lands」在 #188 实现后就不再是现在时；改成本文即可，日期化的旧条目与既有拒绝分支不回写。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

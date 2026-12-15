@@ -76,14 +76,19 @@ read.
 _Avoid_: image count, total images, 图片总数
 
 **Gallery state**:
-The persisted record of the entry ids and file names previous Runs have seen
+The persisted record of the entry ids and file names previous Runs have seen,
+plus the names the owner asserted were official before that history
 (`<data>/images/.gallery-state.json`), which is what lets a Run report
 `newSinceLastRun` and recognise a retired entry's file. Ids and names are never
 forgotten: the site can retire an entry and put it back, and a name is how the
-archive knows a file on disk was once official. Names are deduplicated, sorted
-and grow by union, never pruned; a state file written before the names field
-reads as having none, with no version bump. It lives beside the Mirror it
-describes and is written through the atomic write.
+archive knows a file on disk was once official. `names` are deduplicated,
+sorted and grow by union, never pruned. `asserted` is the owner's one-time
+assertion of files that predate the history: every Run preserves it unchanged
+— same names, same order, not merged into `names`, sorted, pruned or turned
+into an ignore list — and its names are still counted and classified as
+retired. Both fields are optional in the reader (absent reads as empty), with
+no version bump. It lives beside the Mirror it describes and is written through
+the atomic write.
 _Avoid_: cache, checkpoint
 
 **New since the last Run**:
@@ -106,18 +111,20 @@ _Avoid_: library, collection, dataset, snapshot
 A difference between today's Gallery list and the Mirror: `missingFromDisk`
 (entries the list names with no complete file — a 0-byte file counts as
 missing), `extraOnDisk` (complete local files today's list does not name), and
-the archive's retired readings: `retiredOnDisk` (a retired entry still on disk,
-a subset of `extraOnDisk`) and `retiredMissingFromDisk` (a retired entry no
-longer on disk). `extraOnDisk` is the sum of `retiredOnDisk` and the unknown
+the archive's retired readings: `retiredOnDisk` (a retired entry — named by an
+earlier list or asserted by the owner — still on disk, a subset of
+`extraOnDisk`) and `retiredMissingFromDisk` (a retired entry no longer on
+disk). `extraOnDisk` is the sum of `retiredOnDisk` and the unknown
 files; an unknown file is the only extra that deserves a look. A 0-byte file
 the list does not name is not extra: it is not a Wallpaper (#172). A retired
 entry present on disk is not a gap in the archive (ADR 0027).
 _Avoid_: diff, drift
 
 **Retired entry (退役条目)**:
-A Wallpaper official in an earlier Gallery list that today's list no longer
-names. Its file name comes from the Gallery state's name history, never from
-the file name's shape. On disk it is counted in `retiredOnDisk` (part of
+A Wallpaper official in an earlier Gallery list, or a name the owner asserted
+was official before the name history, that today's list no longer names. Its
+file name comes from the Gallery state's `names` or `asserted`, never from the
+file name's shape. On disk it is counted in `retiredOnDisk` (part of
 `extraOnDisk`); missing from disk it is counted in `retiredMissingFromDisk`,
 because an official Wallpaper that was kept and is now gone is an event to
 report. Retirement is not a defect and nothing is moved or deleted for it
@@ -126,19 +133,19 @@ _Avoid_: delisted extra, removed file (it is still official art)
 
 **Unknown file**:
 A complete file in the Mirror that no Gallery list the program has recorded has
-ever named. It is what remains of `extraOnDisk` after `retiredOnDisk` is
-subtracted — the only extra that asks for a human look. It is never inferred
-from a file name's shape or extension.
+ever named and that the owner has not asserted. It is what remains of
+`extraOnDisk` after `retiredOnDisk` is subtracted — the only extra that asks
+for a human look. It is never inferred from a file name's shape or extension.
 _Avoid_: junk, extra (extra includes retired entries; a non-image file with no
 list history is unknown too)
 
 **Ever listed (曾上榜)**:
-The count of distinct file names the program has ever seen in a Gallery list —
-the union of today's list and the Gallery state's `names`; `gallery.everListed`.
-It is the ledger's anchor: listed present + listed missing + retired present +
-retired absent. `null` when the Gallery list was unavailable: not checked, never
-zero. A re-uploaded entry under a new name is a second listing; names are never
-pruned (ADR 0027).
+The count of distinct file names the program has ever seen in a Gallery list or
+the owner has asserted — the union of today's list, the Gallery state's `names`
+and its `asserted`; `gallery.everListed`. It is the ledger's anchor: listed
+present + listed missing + retired present + retired absent. `null` when the
+Gallery list was unavailable: not checked, never zero. A re-uploaded entry
+under a new name is a second listing; names are never pruned (ADR 0027).
 _Avoid_: total ever, official count
 
 **Discovery coverage (覆盖率)**:

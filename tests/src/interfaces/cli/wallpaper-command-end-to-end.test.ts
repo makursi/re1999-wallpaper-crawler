@@ -819,6 +819,84 @@ describe('the Mirror as an archive (#186)', () => {
   }, 120_000)
 })
 
+describe('the Mirror as an archive: the owner assertion (#188)', () => {
+  it('classifies the three asserted files as retired when no list names them', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-asserted-')
+    const imagesDir = path.join(dataRoot, 'images')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    // The three official files the owner established were delisted before the
+    // name history existed: no stub list will name them, so only the state's
+    // assertion can classify them as retired.
+    const assertedNames = [
+      '978.竖版-2560x1440_61032b056992416faaf041b01d7c1633.jpg',
+      '979.横版-1125x2436_ea7971311ac24fc5ad8ef21985726eca.jpg',
+      '980.竖版-2560x1440_ad5bbcee376f4f6e83cb3581129cf3ab.jpg',
+    ]
+    for (const name of assertedNames) {
+      fs.writeFileSync(path.join(imagesDir, name), JPEG_ONE_PIXEL)
+    }
+    const previousIds = [978, 979, 980, ...WALLPAPERS.map(wallpaper => wallpaper.id)].toSorted(
+      (a, b) => a - b,
+    )
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: previousIds,
+        names: [],
+        asserted: assertedNames,
+        updatedAt: '2026-12-14T00:10:00.000Z',
+        runId: '2026-12-14T00-00-00',
+      })}\n`,
+    )
+
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+    if (outcome.code !== 0) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+    if (report === null) {
+      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+    }
+
+    // The stub list names only the two Wallpapers; assertions supply the three
+    // names the history never saw, so they count as ever listed and retire.
+    expect(report.gallery.everListed).toBe(5)
+    expect(report.gallery.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: { count: 3, files: assertedNames.toSorted() },
+      retiredOnDisk: { count: 3, files: assertedNames.toSorted() },
+      retiredMissingFromDisk: { count: 0, files: [] },
+    })
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 3 })
+
+    // The assertion is preserved unchanged through the Run's write, and the
+    // files stay where they were: the assertion classifies, it does not move,
+    // rename or hide them.
+    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    expect(state?.asserted).toEqual(assertedNames)
+    expect(state?.names).toEqual(
+      WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)).toSorted(),
+    )
+    for (const name of assertedNames) {
+      expect(fs.readFileSync(path.join(imagesDir, name))).toEqual(JPEG_ONE_PIXEL)
+    }
+  }, 120_000)
+})
+
 describe('one Run per data directory (#182)', () => {
   it('refuses a second Run and lets the next start proceed after the first exits', async () => {
     const { appRoot, dataRoot, install } = installation('run-entry-claim-')

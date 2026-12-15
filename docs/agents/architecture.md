@@ -23,7 +23,7 @@ src/                             — the program's source root (a layout, not a 
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
 │   ├── bootstrap.ts             — the one composition root: reads the configuration once, claims a Run's resolved data directory for the Run's lifetime, refuses an unusable configuration, a busy data directory or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and, for a Run, the logger, HTTP client and atomic write; a check takes no claim (exercised by the end-to-end command test)
 │   └── services/
-│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; the Gallery-state refresh reads the Mirror's entries and sizes (an unreadable entry reads absent, so the log still gets its report) and hands them to the rule, which also grows the names history (exercised by the end-to-end command test)
+│       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; the Gallery-state refresh reads the Mirror's entries and sizes (an unreadable entry reads absent, so the log still gets its report) and hands them to the rule, which also grows the names history and preserves the owner's assertion (exercised by the end-to-end command test)
 │       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
 ├── core/                        — the rules: no rule module reads a configuration, writes a file of its own accord, or imports application/ or infrastructure/
 │   ├── app-root.ts              — the two injected roots: RE1999_APP_ROOT / RE1999_DATA_ROOT or their caller fallbacks; nothing derives either from module position (unit-tested)
@@ -40,7 +40,7 @@ src/                             — the program's source root (a layout, not a 
 │   │   ├── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired; one attempt spends one budget from download-budget.ts — the header phase is bounded by the 60 s floor and the body timer gets the remainder of downloadBudgetMs(declaredLength) counted from the attempt's start, both sharing one abort controller; one classifier decides every failure's class, status and retryability for both the retry rule and the failed outcome; a transient failure — a 403, a 5xx, a rejected request or a timeout — gets one more attempt immediately (at most two attempts per download, only the 403 branch escalating the browser headers, every other class resending the first attempt's), while a permanent failure (any other 4xx, a failed write, a body that is not an image) fails once; the body is checked by image-check before the write and a refusal never calls it; a failed outcome carries its class — `timeout` when the deadline aborted it, `http` for a status, `not-an-image` when the bytes failed the check, `network` for a rejected request, `write` for a failed write — and the batch logs it — no session (unit-tested)
 │   │   └── image-check.ts       — the write-time image check: a head table (JPEG `FF D8 FF`, PNG, GIF, WebP) and the tail rules with their tolerance windows (JPEG's end-of-image within the last 512 bytes, PNG's IEND within 64, GIF's 0x3B within 64, WebP's RIFF length equal to the actual length minus eight), on bytes already in memory; no image library, no second runtime; unit-tested
 │   ├── gallery/
-│   │   └── gallery-state.ts     — the cross-run id and file-name history, the five-bucket Mirror ledger (listed present/missing, retired present/absent, unknown) and the ever-listed count, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
+│   │   └── gallery-state.ts     — the cross-run id and file-name history, the owner's asserted names, the five-bucket Mirror ledger (listed present/missing, retired present/absent, unknown) and the ever-listed count, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
 │   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport, the failed outcome's class, the failure groups that group by status when there is one and by class when there is not, and the archive counts the report carries (unit-tested)
 │   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading the current and pre-#161 report shapes with the pre-#186 archive keys optional too, the failure class optional so a pre-#178 log still reads (unit-tested)
@@ -60,7 +60,7 @@ src/                             — the program's source root (a layout, not a 
         ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted; the Gallery state, the layout marker and Download write through it (unit-tested)
         ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker (written through the atomic write), and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
         ├── error-code.ts        — the one Node error-code reading the storage mechanisms share: whether an unknown thrown value is an error with a given `code` (unit-tested)
-        ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" and a record written before `names` read as having none (unit-tested)
+        ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" and a record written before `names` or `asserted` read as having neither (unit-tested)
         ├── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
         └── run-claim.ts         — the one-Run-per-data-directory claim: one OS-held name hashed from the resolved data directory (a Windows named pipe on the supported platform, or a Linux abstract Unix socket for CI/test-platform support), exclusive on bind and released when its holder closes or dies; no file, no staleness rule, and a typed refusal in the data-layout house style (unit-tested)
 tests/                       — mirrors the sources it tests
@@ -68,7 +68,7 @@ tests/                       — mirrors the sources it tests
 │   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
 │   ├── interfaces/          — the command's tests
 │   │   └── cli/
-│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), a Wallpaper whose 200 body is not an image (exit 0, the report's class and no file under the name), the retired-vs-unknown archive report, the check it feeds, the one-Run-per-data-directory refusal while a Run is in flight (a third start after it exits, a killed holder, two data roots and `check` in flight), and the other refusals (a usage error, a newer layout, an unusable configuration)
+│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), a Wallpaper whose 200 body is not an image (exit 0, the report's class and no file under the name), the retired-vs-unknown archive report from the name history and from the owner's assertion, the check it feeds, the one-Run-per-data-directory refusal while a Run is in flight (a third start after it exits, a killed holder, two data roots and `check` in flight), and the other refusals (a usage error, a newer layout, an unusable configuration)
 │   ├── application/         — the use cases' tests
 │   │   └── services/
 │   │       └── verdict.service.test.ts — the newest-Run question answered from real logs, Gallery state and Mirror files
@@ -173,14 +173,15 @@ the data directory is ever deleted by the program (ADR 0019).
 
 The Mirror is an archive of every Wallpaper the site has ever listed, not a
 snapshot of today's list (ADR 0027). Today's Gallery list decides what is still
-missing; the Gallery state's `names` history, which grows by union and is never
-pruned, decides which unlisted file is a retired entry; a complete file no list
-has named is unknown. `src/core/gallery/gallery-state.ts` computes the five
-buckets in one place, and the report carries `gallery.everListed`,
-`gallery.mirror.retiredOnDisk` and `gallery.mirror.retiredMissingFromDisk`
-beside the unchanged `missingFromDisk`, `extraOnDisk` and
-`defects.mirrorGap` (#186). Nothing is moved, renamed or deleted for a
-classification.
+missing; the Gallery state's `names` history (which grows by union and is never
+pruned) and the owner's `asserted` names (which every Run preserves unchanged)
+decide which unlisted file is a retired entry; a complete file no list has
+named and the owner has not asserted is unknown.
+`src/core/gallery/gallery-state.ts` computes the five buckets in one place, and
+the report carries `gallery.everListed`, `gallery.mirror.retiredOnDisk` and
+`gallery.mirror.retiredMissingFromDisk` beside the unchanged `missingFromDisk`,
+`extraOnDisk` and `defects.mirrorGap` (#186, #188). Nothing is moved, renamed
+or deleted for a classification.
 
 A Run also claims its resolved data directory for its lifetime
 (`src/infrastructure/storage/run-claim.ts`): one OS-held name, a Windows named

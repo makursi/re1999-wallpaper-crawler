@@ -166,24 +166,25 @@ Judge the report block by block:
     **not** the same as 0.
   - `gallery.newFiles` — which entries those are.
   - `gallery.everListed` — distinct file names the program has ever seen
-    listed: today's list plus the Gallery state's name history. `null` means
-    the list was unavailable — not checked, not zero. The ledger adds up: ever
-    listed = listed present + listed missing + retired present + retired
-    absent; today's list = listed present + listed missing; disk files = listed
-    present + retired present + unknown; extra on disk = retired present +
-    unknown.
+    listed: today's list plus the Gallery state's `names` history and the
+    owner's `asserted` names. `null` means the list was unavailable — not
+    checked, not zero. The ledger adds up: ever listed = listed present +
+    listed missing + retired present + retired absent; today's list = listed
+    present + listed missing; disk files = listed present + retired present +
+    unknown; extra on disk = retired present + unknown.
   - `gallery.mirror` — today's list against `data/images/`: `missingFromDisk`
     (`count`/`files`: Wallpapers the list names that we do not have),
     `extraOnDisk` (`count`/`files`: complete files today's list does not
     name), and the archive's split: `retiredOnDisk` (`count`/`files`: files
-    named by an earlier list — official art the site has delisted) and
-    `retiredMissingFromDisk` (`count`/`files`: retired entries no longer on
-    disk). `retiredOnDisk` is a subset of `extraOnDisk`; the unknown files are
-    `extraOnDisk` minus `retiredOnDisk`, so subtract rather than guess — there
-    is deliberately no `unknown` key. `null` means it could not be checked.
-    Presence means a complete file: a 0-byte file is missing, and a 0-byte file
-    the list does not name is not extra (#172). A log written before #186 has
-    no `everListed` and no retired buckets; its old keys read as before.
+    named by an earlier list or asserted by the owner — official art the site
+    has delisted) and `retiredMissingFromDisk` (`count`/`files`: retired
+    entries no longer on disk). `retiredOnDisk` is a subset of `extraOnDisk`;
+    the unknown files are `extraOnDisk` minus `retiredOnDisk`, so subtract
+    rather than guess — there is deliberately no `unknown` key. `null` means it
+    could not be checked. Presence means a complete file: a 0-byte file is
+    missing, and a 0-byte file the list does not name is not extra (#172). A log
+    written before #186 has no `everListed` and no retired buckets; its old keys
+    read as before.
 - **Site assets**: `siteAssets` left the report in #161, so a new report has no
   such key; only a log written before it carries `siteAssets.count` /
   `siteAssets.urls`, always `{0, []}` since #76 because nothing captures a URL to
@@ -278,6 +279,33 @@ defect (accept / re-run / investigate) so the log stays the audit trail.
 
 _Done when every defect is either absent or explained with a recorded
 decision._
+
+## The one-time assertion (files older than the name history)
+
+The Gallery state's `names` history begins with #186. A file the site retired
+before it has no recorded listing, so it stays in the unknown bucket until the
+owner asserts it — that is the honest reading, not a bug. If you know specific
+files on disk were official, make this one-time edit:
+
+1. **Wait for the Run to finish.** The state is written at the end of a Run; a
+   Run still in flight would overwrite your edit with its own write.
+2. **Edit `data/images/.gallery-state.json` by hand.** Append the exact file
+   names, as they appear on disk, to its `asserted` array:
+   `"asserted": ["978.竖版-2560x1440_....jpg", "979.横版-1125x2436_....jpg"]`.
+   The field is optional — a state without it reads as having none — and the
+   file must stay valid JSON. Do not derive an entry id from a file name's
+   leading number: most names do not begin with their entry's id (625 of 1001
+   measured), and ids are not what the Mirror compares. Do not use an ignore
+   list instead: `asserted` classifies, it does not hide — an asserted file is
+   still counted and still classified as retired.
+3. **Start the next Run.** It counts every asserted name in
+   `gallery.everListed`. An asserted name today's list does not name is
+   classified as retired: on disk it appears in `gallery.mirror.retiredOnDisk`
+   (still part of `extraOnDisk`), and missing from disk it appears in
+   `gallery.mirror.retiredMissingFromDisk`. An asserted name is never in the
+   unknown remainder, and the file is not moved, renamed or deleted. Every Run
+   preserves `asserted` unchanged — same names, same order, not merged into
+   `names`, sorted or pruned — so the edit is needed once.
 
 ## Reference
 

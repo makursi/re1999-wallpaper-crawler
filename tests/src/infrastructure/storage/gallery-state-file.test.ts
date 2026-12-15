@@ -34,6 +34,7 @@ const state: GalleryState = {
   version: 1,
   ids: [1011, 1012],
   names: ['1011.jpg', '1012.jpg'],
+  asserted: [],
   updatedAt: '2026-09-15T00:00:00.000Z',
   runId: 'run-1',
 }
@@ -43,6 +44,18 @@ describe('readGalleryState / writeGalleryState', () => {
     const file = stateFile()
     writeGalleryState(file, state)
     expect(readGalleryState(file)).toEqual(state)
+  })
+
+  it("round-trips the owner assertion in the owner's order", () => {
+    const file = stateFile()
+    const asserted: GalleryState = {
+      ...state,
+      asserted: ['1012.jpg', '1011.jpg'],
+    }
+
+    writeGalleryState(file, asserted)
+
+    expect(readGalleryState(file)?.asserted).toEqual(['1012.jpg', '1011.jpg'])
   })
 
   it('replaces an existing state file and leaves no temporary file beside it', () => {
@@ -86,6 +99,31 @@ describe('readGalleryState / writeGalleryState', () => {
       version: 1,
       ids: [1011, 1012],
       names: [],
+      asserted: [],
+      updatedAt: '2026-09-15T00:00:00.000Z',
+      runId: 'run-1',
+    })
+  })
+
+  it('reads a state written before asserted existed as having none, with no version bump', () => {
+    const file = stateFile()
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        ids: [1011, 1012],
+        names: ['1011.jpg', '1012.jpg'],
+        updatedAt: '2026-09-15T00:00:00.000Z',
+        runId: 'run-1',
+      }),
+      'utf8',
+    )
+
+    expect(readGalleryState(file)).toEqual({
+      version: 1,
+      ids: [1011, 1012],
+      names: ['1011.jpg', '1012.jpg'],
+      asserted: [],
       updatedAt: '2026-09-15T00:00:00.000Z',
       runId: 'run-1',
     })
@@ -99,6 +137,7 @@ describe('readGalleryState / writeGalleryState', () => {
       JSON.stringify({ officialTotal: 1001, previousOfficialTotal: 1001 }),
       JSON.stringify({ version: 1, ids: ['1012'] }),
       JSON.stringify({ version: 1, ids: [1012], names: '1012.jpg' }),
+      JSON.stringify({ version: 1, ids: [1012], asserted: '1012.jpg' }),
       JSON.stringify({ version: 2, ids: [1012] }),
     ]) {
       fs.writeFileSync(file, contents, 'utf8')

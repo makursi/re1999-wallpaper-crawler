@@ -113,6 +113,7 @@ function stateOf(runId: string): GalleryState {
     version: 1,
     ids: [1011, 1012],
     names: ['1011.jpg', '1012.jpg'],
+    asserted: [],
     updatedAt: FINISHED_AT,
     runId,
   }
@@ -166,6 +167,7 @@ describe('a list-driven Run report', () => {
         version: 1,
         ids: [1000, 1001],
         names: [],
+        asserted: [],
         updatedAt: FINISHED_AT,
         runId: META.runId,
       },
@@ -196,6 +198,7 @@ describe('a list-driven Run report', () => {
         version: 1,
         ids: [],
         names: [],
+        asserted: [],
         updatedAt: FINISHED_AT,
         runId: META.runId,
       },
@@ -281,7 +284,14 @@ describe('the archive ledger across the report seam (#186)', () => {
     // routine until the ticket that owns the clean-when-retired rule.
     const verdict = assessRun(
       parsed,
-      { version: 1, ids: [1000], names: [], updatedAt: FINISHED_AT, runId: META.runId },
+      {
+        version: 1,
+        ids: [1000],
+        names: [],
+        asserted: [],
+        updatedAt: FINISHED_AT,
+        runId: META.runId,
+      },
       () => true,
     )
     expect(verdict.verdict).toBe('explained')

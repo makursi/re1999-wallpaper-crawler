@@ -1,8 +1,8 @@
 // ── The Gallery state file: the mechanism behind the cross-Run memory ──
 //
 // `src/core/gallery/gallery-state.ts` owns what the state means — the id and
-// name history, the merge and the five-bucket mirror comparison. This module
-// owns where it is kept: one JSON file beside the Mirror
+// name history, the owner's assertion, the merge and the five-bucket mirror
+// comparison. This module owns where it is kept: one JSON file beside the Mirror
 // (`images/.gallery-state.json`), read tolerantly and written in the shape the
 // state rule carries.
 //
@@ -29,6 +29,9 @@ const stateSchema = z.object({
   // Optional: a state file written before #186 has no names and reads as none,
   // so the record needs no version bump.
   names: z.array(z.string()).optional(),
+  // Optional: a state file written before #188 has no asserted names and reads
+  // as none, so the record needs no version bump.
+  asserted: z.array(z.string()).optional(),
   updatedAt: z.string(),
   runId: z.string(),
 })
@@ -40,7 +43,13 @@ const stateSchema = z.object({
 export function readGalleryState(file: string): GalleryState | null {
   try {
     const parsed = stateSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')))
-    return parsed.success ? { ...parsed.data, names: parsed.data.names ?? [] } : null
+    return parsed.success
+      ? {
+          ...parsed.data,
+          names: parsed.data.names ?? [],
+          asserted: parsed.data.asserted ?? [],
+        }
+      : null
   } catch {
     return null
   }
