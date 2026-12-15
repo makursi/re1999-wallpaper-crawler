@@ -55,6 +55,13 @@ download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
 background job has no terminal to watch. The Run has no browser child to outlive
 it, so the wrapper exits with the Run.
 
+One data directory runs one Run at a time: a second `pnpm wallpaper run` on the
+same data directory is refused before it writes anything, with a Chinese message
+naming the directory. Wait for the Run in flight (or read its log with
+`pnpm wallpaper check`) instead of starting another; a Run on a different data
+directory is not refused, and a killed Run releases the claim because the OS
+holds it.
+
 The proof is the state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm wallpaper check`** (exit 0 for
 `clean`/`explained`, 1 for `defect`): the Run log carries a `run_report`, the

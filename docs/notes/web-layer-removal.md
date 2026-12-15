@@ -77,12 +77,17 @@ the rest can be deleted? (#142, #143–#150)
   settle it is a real look at files whose answer those two cannot give; the
   fallback is nothing, because the Mirror is a directory and the report is one
   record.
-- **Two Runs at once have no program-level refusal.** The one-at-a-time rule went
-  with the service that accepted the second start. Two Runs share no session and
-  write the Mirror independently; the one file both write is the Gallery state, so
-  the only number a concurrent pair can make wrong is `newSinceLastRun`. What
-  would settle it is an interleaved pair against one data directory, or an owner
-  who actually starts two; the fallback is the owner starting one at a time.
+- ~~**Two Runs at once have no program-level refusal.** The one-at-a-time rule
+  went with the service that accepted the second start. Two Runs share no session
+  and write the Mirror independently; the one file both write is the Gallery
+  state, so the only number a concurrent pair can make wrong is
+  `newSinceLastRun`. What would settle it is an interleaved pair against one data
+  directory, or an owner who actually starts two; the fallback is the owner
+  starting one at a time.~~ **Settled by #182:** a second Run on one resolved
+  data directory is refused before it writes anything, with a Chinese explanation
+  naming the directory; the claim is OS-held and releases when its holder dies,
+  so no staleness rule exists. Two data directories still run side by side and
+  `check` takes no claim. The decision is `docs/notes/concurrent-runs.md`.
 - **The retired configuration keys are still accepted.** An older `.env` or
   `data/user.env` may carry `PAGE_PATH`, `SESSION_NAME` or `PLAYWRIGHT_CONFIG`;
   the schema ignores unknown keys, so they are inert. Removing them from the

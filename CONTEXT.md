@@ -146,8 +146,20 @@ _Avoid_: header escalation
 
 **Run (运行)**:
 One invocation of the whole scraper, from the gallery-list request through the
-download summary, producing one JSONL log and one Run report.
+download summary, producing one JSONL log and one Run report. One data directory
+holds one Run at a time: a second start is refused before it writes anything
+(see Run claim).
 _Avoid_: execution, session run
+
+**Run claim (占用)**:
+The one operating-system-held name a Run takes on its resolved data directory
+before it writes anything (`src/infrastructure/storage/run-claim.ts`). The name
+carries a hash of the resolved directory, so a second Run on the same directory
+is refused with a Chinese explanation and a non-zero exit, while a Run on
+another directory and `check` are not refused. It is not a file: nothing is
+created or deleted, there is no staleness rule, and the OS releases it when the
+Run ends, is killed, or crashes (#182).
+_Avoid_: lock, lock file, 锁 (the claim is an OS object with no age to judge)
 
 **Run log (运行日志)**:
 The one JSONL file a Run writes, opened by its `run_meta` record and closed by

@@ -21,7 +21,7 @@ src/                             — the program's source root (a layout, not a 
 │       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
 │       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
-│   ├── bootstrap.ts             — the one composition root: reads the configuration once, refuses an unusable configuration or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and the logger, HTTP client and atomic write for a Run (exercised by the end-to-end command test)
+│   ├── bootstrap.ts             — the one composition root: reads the configuration once, claims a Run's resolved data directory for the Run's lifetime, refuses an unusable configuration, a busy data directory or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and, for a Run, the logger, HTTP client and atomic write; a check takes no claim (exercised by the end-to-end command test)
 │   └── services/
 │       ├── run.service.ts       — RunService: writes `run_meta` and the user notice, links Discovery → Download → Report, returns the report; the Gallery-state refresh reads the Mirror's names and sizes (an unreadable entry reads absent, so the log still gets its report) and hands them to the rule (exercised by the end-to-end command test)
 │       └── verdict.service.ts   — VerdictService: the newest Run log, the Gallery state and the file probe → the three-state verdict the check command prints (unit-tested)
@@ -58,13 +58,14 @@ src/                             — the program's source root (a layout, not a 
         ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted; the Gallery state, the layout marker and Download write through it (unit-tested)
         ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker (written through the atomic write), and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
         ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
-        └── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
+        ├── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
+        └── run-claim.ts         — the one-Run-per-data-directory claim: one OS-held name hashed from the resolved data directory (a Windows named pipe, or a Linux abstract Unix socket), exclusive on bind and released when its holder closes or dies; no file, no staleness rule, and a typed refusal in the data-layout house style (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
 │   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
 │   ├── interfaces/          — the command's tests
 │   │   └── cli/
-│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), the check it feeds, and the refusals (a usage error, a newer layout, an unusable configuration)
+│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), the check it feeds, the one-Run-per-data-directory refusal while a Run is in flight (a third start after it exits, a killed holder, two data roots and `check` in flight), and the other refusals (a usage error, a newer layout, an unusable configuration)
 │   ├── application/         — the use cases' tests
 │   │   └── services/
 │   │       └── verdict.service.test.ts — the newest-Run question answered from real logs, Gallery state and Mirror files
@@ -100,7 +101,8 @@ tests/                       — mirrors the sources it tests
 │           ├── atomic-write.test.ts — the write's observable state: a final name only through the rename, an existing target replaced, a failure leaves it untouched and its temporary file behind, and the name's three properties read from the Mirror's side
 │           ├── data-layout.test.ts
 │           ├── gallery-state-file.test.ts
-│           └── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
+│           ├── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
+│           └── run-claim.test.ts — the claim's own promise: a second claim on one data directory fails, releasing the first frees it, two data directories stay independent, and two spellings resolve to one claim
 └── docs/                    — the tests whose subject is a committed document, not source
     ├── adr-index.test.ts    — every ADR in docs/adr/ has an index line, and every line names one (#109)
     ├── readme-styleguide.test.ts — the README style guide is committed and the steering file points at it (#125)
@@ -162,6 +164,15 @@ or whichever root `RE1999_DATA_ROOT` names: `<data>/images` (the Mirror),
 a pre-#80 checkout is migrated by a same-volume rename on the first start, and an
 unrecognised or newer layout refuses to start instead of guessing. Nothing under
 the data directory is ever deleted by the program (ADR 0019).
+
+A Run also claims its resolved data directory for its lifetime
+(`src/infrastructure/storage/run-claim.ts`): one OS-held name, a Windows named
+pipe or a Linux abstract Unix socket, hashed from the resolved path, exclusive on
+bind and released when the Run ends or the process dies. A second Run on one
+directory refuses before it writes anything, while a Run on another root and
+`check` (which takes no claim) proceed; no file is created and nothing is
+deleted. The decision and its rejected alternatives are in
+`docs/notes/concurrent-runs.md` (#182).
 
 The configuration lives in `src/infrastructure/config/`: `config-read.ts` is the
 schema's one home and reads `.env` and `data/user.env` over the schema's defaults
