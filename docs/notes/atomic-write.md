@@ -33,10 +33,14 @@ write.
   `.1012.jpg.3f9c-….part`. The leading dot keeps it out of the Mirror's file
   list, which already ignores dot-prefixed entries. The `.part` suffix keeps it
   out of the Wallpaper-file test and therefore out of the Mirror's total size,
-  because that test keys on the extension. The unique token keeps two concurrent
-  Runs from writing the same temporary file and renaming each other's half-file
-  into place. Change any of the three and an interrupted Run reports a false
-  Mirror gap, a false Mirror size, or a corrupted file.
+  because that test keys on the extension. The unique token keeps a new write
+  from colliding with a leftover `.part` an interrupted Run left behind: the
+  program never deletes leftovers, and a fixed name would let the next write
+  reuse one and rename a half-file into place. Concurrent Runs are not the
+  remaining reason — since #182 a second Run on one data directory is refused
+  before it writes anything (`docs/notes/concurrent-runs.md`). Change any of the
+  three and an interrupted Run reports a false Mirror gap, a false Mirror size,
+  or a corrupted file.
 - **A failed write commits nothing, and a leftover temporary file is left in
   place.** The program never deletes; the half-written temporary file is the
   owner's to remove. The name's three properties make it invisible to the
@@ -58,9 +62,11 @@ write.
   therefore re-downloaded on the next Run instead of being stepped over.
   Consequence, deliberate: a 0-byte file the Gallery list does not name is no
   longer an `extraOnDisk` defect — it is not a Wallpaper, and a defect line about
-  it would be noise. An empty body from the server is still written as an empty
-  file and still reported through the existing `emptyFiles` defect and its metric
-  pair: the write completed, the payload was bad.
+  it would be noise. An empty body from the server no longer reaches this
+  mechanism: since #181 the download's write-time check refuses it as
+  `not-an-image` before the atomic write is called. The existing `emptyFiles`
+  defect and its metric pair remain for a log written before that check (and for
+  a mechanism that completes a write with no bytes).
 - **The report's shape does not change.** No new key and no new defect class for
   a repair. The repaired entry appears as an `ok` outcome where it used to be
   `skipped`, and the Run logs one console warning naming the repaired files — a
@@ -80,12 +86,15 @@ write.
 
 ## Open
 
-- **Image magic-byte validation.** A non-empty but truncated file is still a
-  complete file to this mechanism, and a file an older version wrote and cut
-  short is still trusted, because nothing can tell it from a small image without
-  reading the bytes. The thorough form of "complete" needs a per-format table and
-  a policy for a file that fails the check; that is its own decision, not this
-  mechanism's. It is the answer to the one class this change cannot reach.
+- **Image magic-byte validation of a file already on disk.** A non-empty but
+  truncated file is still a complete file to this mechanism, and a file an older
+  version wrote and cut short is still trusted, because nothing can tell it from
+  a small image without reading the bytes. A new download's bytes are now
+  checked before this mechanism is called (`src/core/download/image-check.ts`,
+  #181): the head must name JPEG, PNG, GIF or WebP and the tail must prove the
+  body was not cut short. What stays open is the file already on disk — the
+  per-file read a check of the Mirror would need, which belongs with presence
+  (`docs/notes/bounded-downloads.md`, Open).
 - **Repair visibility.** The report deliberately has no key for a repair, so the
   untracked warning line is the only record that the Run fixed something. Whether
   one warning line is enough for an owner to learn their Mirror was wrong —
@@ -109,7 +118,9 @@ write.
 - **A fixed temporary name.** Two concurrent Runs would write the same temporary
   file and could rename each other's half-file into place — exactly the
   corruption this change removes. The unique token costs nothing and is the
-  property that makes concurrency safe.
+  property that makes writes safe. Since #182 concurrent Runs are refused
+  (`docs/notes/concurrent-runs.md`); the token still earns its place by keeping a
+  new write away from a leftover from an interrupted Run.
 - **`fsync`, and power-loss durability.** Rejected for now, for the reason in
   Settled: the defect is an in-process write that does not finish, and a flush per
   file over a thousand files is the wrong price for a failure mode this defect

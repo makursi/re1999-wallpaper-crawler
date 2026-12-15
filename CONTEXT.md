@@ -119,12 +119,28 @@ The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
 hands the bytes to the storage mechanism, which puts them on disk under the
 asset's file name. A file already there is skipped only when it is complete; a
 0-byte file is fetched again, and the Run logs one untracked warning naming what
-it repaired (#172).
+it repaired (#172). One attempt has one budget: the header phase is bounded by
+the 60 s floor, and once the response's length is known the body timer gets what
+remains of the budget derived from that length — a rate floor, a floor and a
+ceiling, and a flat cap when no length is declared — counted from the attempt's
+start; an abort is a `failed` outcome of class `timeout` (#179). A transient
+failure gets one more attempt (Transient retry, #180).
+The bytes are checked before they are written: a body whose head is not JPEG,
+PNG, GIF or WebP, or whose tail is cut short, is a `failed` outcome of class
+`not-an-image`, and the atomic write is never called (#181).
 _Avoid_: fetching, saving
 
 **Download outcome**:
 The classification of one attempted download — `ok`, `skipped`, or `failed`.
 A repaired empty file is `ok`, because the Run did fetch it this time.
+A `failed` outcome carries its class: `http` when the failure had an HTTP
+status, `network` when the request rejected, `timeout` when the deadline aborted
+it, `not-an-image` when the bytes failed the image check, and `write` when the
+commit's write failed. The union declares all five; #178 produced `http` and
+`network`, #179 added `timeout`, #181 added `not-an-image`, and the review of
+spec #176 split the failed write out of `network` as `write`. The Run report's
+failure entries carry the class, and `failureGroups` groups by status when there
+is one and by class when there is not.
 _Avoid_: result, status
 
 **Content-hash skip**:
@@ -136,18 +152,40 @@ them to the atomic write (#170–#171). A 0-byte file is therefore not skipped; 
 is downloaded again (#172).
 _Avoid_: dedup, existing-file check
 
-**403 retry**:
-The second download attempt after a 403, sent with full browser headers
-(Accept, Sec-Fetch-*) because the CDN rejects minimal requests. It is header
-policy, not auth: no session cookie is sent (ADR 0018).
-_Avoid_: header escalation
+**Transient retry**:
+The one more attempt a download makes after a transient failure: a 403, any 5xx,
+a rejected request and a timeout. It is immediate, a download gets at most two
+attempts, and a failure of the second attempt is final. The 403 is the case that
+escalates the headers — its retry sends the full browser headers (Accept,
+Sec-Fetch-*) because the CDN rejects minimal requests; every other transient
+class resends the first attempt's headers. It is header policy, not auth: no
+session cookie is sent (ADR 0018). A 404, a 410, any other 4xx, a body that is
+not an image and a failed write are not retried — the next Run is their retry. A
+failed outcome after the retry carries `retried: true`, which the report counts
+as a persistent failure (#180).
+_Avoid_: 403 retry, header escalation (it is one branch of the retry rule)
 
 ### Diagnostics
 
 **Run (运行)**:
 One invocation of the whole scraper, from the gallery-list request through the
-download summary, producing one JSONL log and one Run report.
+download summary, producing one JSONL log and one Run report. One data directory
+holds one Run at a time: a second start is refused before it writes anything
+(see Run claim).
 _Avoid_: execution, session run
+
+**Run claim (占用)**:
+The one operating-system-held name a Run takes on its resolved data directory
+before it writes anything (`src/infrastructure/storage/run-claim.ts`). The name
+carries a hash of the resolved directory, so a second Run on the same directory
+is refused with a Chinese explanation and a non-zero exit, while a Run on
+another directory and `check` are not refused. It is not a file: nothing is
+created or deleted, there is no staleness rule, and the OS releases it when the
+Run ends, is killed, or crashes (#182). The program's supported platform is
+Windows, where the name is a named pipe; on Linux the same no-file, exclusive,
+released-on-close claim uses an abstract Unix socket so the Ubuntu CI suite
+exercises the promise, and other POSIX platforms are refused.
+_Avoid_: lock, lock file, 锁 (the claim is an OS object with no age to judge)
 
 **Run log (运行日志)**:
 The one JSONL file a Run writes, opened by its `run_meta` record and closed by
@@ -172,8 +210,8 @@ _Avoid_: stuck Run, zombie Run, dead Run, hung Run
 **Run 稳定性 (Run stability)**:
 The degree to which a single Run completes both pipelines and produces a
 trustworthy outcome, measured by: whether the Gallery list answered, download
-success rate, 403 retry rescue rate, and absence of anomaly signals. Cross-run
-consistency is tracked for the Gallery total; the list-driven Run repeats
+success rate, transient retry rescue rate, and absence of anomaly signals.
+Cross-run consistency is tracked for the Gallery total; the list-driven Run repeats
 exactly what the list holds, so entry counts are expected to match across Runs.
 _Avoid_: reliability, health
 
@@ -224,11 +262,14 @@ _Avoid_: storage, workspace, user folder
 **Complete file**:
 The state a Wallpaper file is in when its final name exists and it is non-empty.
 That is the one meaning of presence (#172): the content-hash skip, the Mirror gap
-and the check command's file probe all demand it, so a 0-byte file is absent. A
-non-empty truncated file is still "complete" to this program — telling it from a
-small image needs the file's bytes, and magic-byte validation is an open
-decision (`docs/notes/atomic-write.md`, Open).
-_Avoid_: valid image, verified image, intact file (this program reads no bytes)
+and the check command's file probe all demand it, so a 0-byte file is absent.
+Since #181 a new download is checked before it is committed — the bytes must be
+a complete image — but a file already on disk is not re-read: a non-empty
+truncated file an older version wrote is still "complete" to this program.
+Checking existing files is the open half (`docs/notes/bounded-downloads.md`,
+Open).
+_Avoid_: valid image, verified image, intact file (the write-time check reads a
+new download's bytes; presence does not)
 
 **Partial file**:
 A file a write did not finish. It never carries a Wallpaper's name: an atomic
@@ -263,8 +304,18 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 1. Download in parallel batches of `BATCH_SIZE`; skip files that are already
    complete — the final name exists and the file is non-empty (Content-hash
-   skip). A 0-byte file is downloaded again. No session cookie is sent.
-2. On 403, retry once with full browser headers (403 retry).
+   skip). A 0-byte file is downloaded again. One attempt has one budget: the
+   header phase is bounded by the 60 s floor and the body timer takes what
+   remains of the budget derived from the declared length, counted from the
+   attempt's start; an abort is a `timeout` failure that leaves no file. No
+   session cookie is sent. A body that is not a complete image is a
+   `not-an-image` failure, refused before the atomic write (#181); a commit whose
+   write fails is a `write` failure.
+2. A transient failure — a 403, a 5xx, a rejected request or a timeout — gets
+   one more attempt immediately (Transient retry), at most two attempts per
+   download; only the 403 branch escalates to the full browser headers. A
+   permanent failure (a 404, a 410, any other 4xx, a body that is not an image,
+   a failed write) fails once, and the next Run is its retry.
 3. Summarize ok / skipped / failed + total size on disk, then refresh the
    Gallery state from the same list: compare it with the Mirror and record the
    ids for the next Run.

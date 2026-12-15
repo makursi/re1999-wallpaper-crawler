@@ -57,9 +57,10 @@
 | Concern                                        | File |
 |------------------------------------------------|------|
 | The two roots                                  | `src/core/app-root.ts` |
-| The composition root                           | `src/application/bootstrap.ts` (reads the configuration once, builds the client, the logger and the storage, and binds the one atomic write) |
+| The composition root                           | `src/application/bootstrap.ts` (reads the configuration once, claims the data directory for a Run, builds the client, the logger and the storage, and binds the one atomic write) |
 | Configuration (.env and `data/user.env`)       | `src/infrastructure/config/config-read.ts` (the schema and the layered read), `src/infrastructure/config/config.ts` (the one read, and the value it returns) |
 | Data layout and its version marker             | `src/infrastructure/storage/data-layout.ts` |
+| The Run claim (one Run per data directory)     | `src/infrastructure/storage/run-claim.ts` |
 | The Gallery state file                         | `src/infrastructure/storage/gallery-state-file.ts` (the read/write mechanism) |
 | The one atomic non-log write                   | `src/infrastructure/storage/atomic-write.ts` |
 | Logging                                        | `src/infrastructure/logging/logger.ts` |
@@ -79,6 +80,8 @@
 | The one command                                | `scripts/wallpaper.ts` (dispatches `run` or `check`) |
 | Discovery (the list → the Run's assets)        | `src/core/discovery/discovery.ts` |
 | Download                                       | `src/core/download/download.ts` |
+| The download's budget policy                   | `src/core/download/download-budget.ts` |
+| The write-time image check                     | `src/core/download/image-check.ts` |
 | The pre-commit branch guard                    | `scripts/check-branch.mjs` |
 
 The tests mirror the modules they test under `tests/src/`, under the same

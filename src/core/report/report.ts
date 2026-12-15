@@ -2,6 +2,41 @@
 
 import type { GalleryStats } from '../gallery/gallery-state.js'
 
+/**
+ * The classes a failed download can report. Only `http` carries a status;
+ * `network` covers a rejected request, `write` a commit whose write failed,
+ * `timeout` the deadline's abort, and `not-an-image` a body the write-time check
+ * refused.
+ */
+export const DOWNLOAD_FAILURE_CLASSES = [
+  'http',
+  'network',
+  'timeout',
+  'not-an-image',
+  'write',
+] as const
+
+/** What kind of failure a download reported. */
+export type DownloadFailureClass = (typeof DOWNLOAD_FAILURE_CLASSES)[number]
+
+/** One failure entry the Run report carries: its class, and a status when it had one. */
+export interface DownloadFailure {
+  url: string
+  status?: number
+  class: DownloadFailureClass
+  reason: string
+  retried: boolean
+}
+
+/**
+ * One group of the grouped failure view. A failure is grouped by the status it
+ * had, when it had one, and by its class when it did not; a log written before
+ * the class existed carries only the `status` branch, which still reads.
+ */
+export type DownloadFailureGroup =
+  | { status: string; count: number }
+  | { class: DownloadFailureClass; count: number }
+
 export type DownloadOutcome =
   | {
       kind: 'ok'
@@ -18,6 +53,7 @@ export type DownloadOutcome =
       url: string
       filename: string
       reason: string
+      class: DownloadFailureClass
       status?: number
       retried?: boolean
       durationMs?: number
@@ -38,8 +74,8 @@ export interface DownloadMetrics {
   totalBytes: number
   avgDownloadMs: number
   statusHistogram: Record<string, number>
-  failureGroups: { status: string; count: number }[]
-  failures: { url: string; status?: number; reason: string; retried: boolean }[]
+  failureGroups: DownloadFailureGroup[]
+  failures: DownloadFailure[]
 }
 
 export interface DiscoveryStats {
@@ -87,7 +123,7 @@ export interface RunReport {
     gallerySourceUnavailable: boolean
     mirrorGap: { missing: number; extra: number } | null
   }
-  failures: { url: string; status?: number; reason: string; retried: boolean }[]
+  failures: DownloadFailure[]
 }
 
 // ── pure analysis helpers ──────────────────────────────────────────
@@ -114,7 +150,8 @@ export function classifyOutcomes(outcomes: DownloadOutcome[]): DownloadMetrics {
 
   const okDurations: number[] = []
   const hist: Record<string, number> = {}
-  const failHist: Record<string, number> = {}
+  const failStatusHist: Record<string, number> = {}
+  const failClassHist = new Map<DownloadFailureClass, number>()
 
   for (const o of outcomes) {
     if (o.kind === 'skipped') {
@@ -139,13 +176,16 @@ export function classifyOutcomes(outcomes: DownloadOutcome[]): DownloadMetrics {
       metrics.failures.push({
         url: o.url,
         status: o.status,
+        class: o.class,
         reason: o.reason,
         retried: o.retried ?? false,
       })
       if (o.retried) metrics.persistentFailures++
       if (o.status != null) {
         bump(hist, String(o.status))
-        bump(failHist, String(o.status))
+        bump(failStatusHist, String(o.status))
+      } else {
+        failClassHist.set(o.class, (failClassHist.get(o.class) ?? 0) + 1)
       }
     }
   }
@@ -157,11 +197,25 @@ export function classifyOutcomes(outcomes: DownloadOutcome[]): DownloadMetrics {
     okDurations.length > 0 ? okDurations.reduce((s, d) => s + d, 0) / okDurations.length : 0
 
   metrics.statusHistogram = hist
-  metrics.failureGroups = Object.entries(failHist)
-    .map(([status, count]) => ({ status, count }))
-    .toSorted((a, b) => b.count - a.count || a.status.localeCompare(b.status))
+  metrics.failureGroups = [
+    ...Object.entries(failStatusHist).map(([status, count]): DownloadFailureGroup => ({
+      status,
+      count,
+    })),
+    ...[...failClassHist].map(([failureClass, count]): DownloadFailureGroup => ({
+      class: failureClass,
+      count,
+    })),
+  ].toSorted(
+    (a, b) => b.count - a.count || failureGroupLabel(a).localeCompare(failureGroupLabel(b)),
+  )
 
   return metrics
+}
+
+/** The label a failure group is sorted by: its status, else its class. */
+function failureGroupLabel(group: DownloadFailureGroup): string {
+  return 'status' in group ? group.status : group.class
 }
 
 function bump(hist: Record<string, number>, status: string): void {

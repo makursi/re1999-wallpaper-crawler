@@ -4,8 +4,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 
 import type { GalleryState } from '../../../../src/core/gallery/gallery-state.js'
-import type { RunReport } from '../../../../src/core/report/report.js'
-import type { ParsedRunReport, RunDefects, FileProbe } from '../../../../src/core/report/run-log.js'
+import type { DownloadFailure, RunReport } from '../../../../src/core/report/report.js'
+import type {
+  ParsedFailure,
+  ParsedRunReport,
+  RunDefects,
+  FileProbe,
+} from '../../../../src/core/report/run-log.js'
 import {
   assessRun,
   logRunIdOf,
@@ -191,6 +196,98 @@ describe('parseRunReport', () => {
     expect(parsed).not.toHaveProperty('siteAssets')
     expect(parsed?.defects).not.toHaveProperty('discoveryLeak')
     expect(parsed?.discovery).not.toHaveProperty('coverage')
+  })
+
+  it('reads a failure that carries its class and a group grouped by that class', () => {
+    const failure: DownloadFailure = {
+      url: 'https://cdn/1012.jpg',
+      class: 'network',
+      reason: 'TypeError: fetch failed',
+      retried: false,
+    }
+    const record = report({
+      download: {
+        ...report().download,
+        failed: 1,
+        failureGroups: [{ class: 'network', count: 1 }],
+        failures: [failure],
+      },
+      failures: [failure],
+    })
+
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.failures).toEqual([failure])
+    expect(parsed?.download.failures).toEqual([failure])
+    expect(parsed?.download.failureGroups).toEqual([{ class: 'network', count: 1 }])
+  })
+
+  it('reads the class a failed write carries', () => {
+    const failure: DownloadFailure = {
+      url: 'https://cdn/1012.jpg',
+      class: 'write',
+      reason: 'Error: ENOSPC: no space left on device',
+      retried: false,
+    }
+    const record = report({
+      download: {
+        ...report().download,
+        failed: 1,
+        failureGroups: [{ class: 'write', count: 1 }],
+        failures: [failure],
+      },
+      failures: [failure],
+    })
+
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.failures).toEqual([failure])
+    expect(parsed?.download.failureGroups).toEqual([{ class: 'write', count: 1 }])
+  })
+
+  it('keeps reading a log written before the failure class existed', () => {
+    const failures: ParsedFailure[] = [
+      {
+        url: 'https://cdn/missing.jpg',
+        status: 404,
+        reason: 'HTTP 404',
+        retried: false,
+      },
+      {
+        url: 'https://cdn/reset.jpg',
+        reason: 'TypeError: fetch failed',
+        retried: true,
+      },
+    ]
+    const base = report()
+    const record = {
+      ...base,
+      download: {
+        ...base.download,
+        failed: failures.length,
+        persistentFailures: 1,
+        failureGroups: [{ status: '404', count: 1 }],
+        failures,
+      },
+      defects: defects({ persistentFailures: 1 }),
+      failures,
+    }
+
+    const parsed = parseRunReport([metaLine(RUN_ID), JSON.stringify(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.failures).toEqual(failures)
+    expect(parsed?.failures[0]).not.toHaveProperty('class')
+    expect(parsed?.failures[1]).not.toHaveProperty('class')
+    expect(parsed?.download.failureGroups).toEqual([{ status: '404', count: 1 }])
+
+    // The class is optional in the reader: a log without it still yields a
+    // verdict, and its persistent failure is still a defect.
+    const verdict = assessRun(parsed, stateOf(), present)
+    expect(verdict.reportPresent).toBe(true)
+    expect(verdict.verdict).toBe('defect')
   })
 
   it('refuses a log that stops before its Run report', () => {

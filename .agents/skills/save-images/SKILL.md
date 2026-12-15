@@ -55,6 +55,16 @@ download batches stream into `data/logs/run-<ts>.jsonl` — in the log, since a
 background job has no terminal to watch. The Run has no browser child to outlive
 it, so the wrapper exits with the Run.
 
+One data directory runs one Run at a time: a second `pnpm wallpaper run` on the
+same data directory is refused before it writes anything, with a Chinese message
+naming the directory. Wait for the Run in flight (or read its log with
+`pnpm wallpaper check`) instead of starting another; a Run on a different data
+directory is not refused, and a killed Run releases the claim because the OS
+holds it. The program's supported platform is Windows, where the claim is a named
+pipe; the Linux abstract Unix socket is CI/test-platform support with the same
+no-file, exclusive, released-on-close properties, and other POSIX platforms are
+refused.
+
 The proof is the state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm wallpaper check`** (exit 0 for
 `clean`/`explained`, 1 for `defect`): the Run log carries a `run_report`, the
@@ -110,10 +120,35 @@ Judge the report block by block:
   an old log means the list was not read, which also sets
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
-  `download.rescueRate` = 403s rescued by retry, `download.failed`,
-  `download.statusHistogram`, `download.failureGroups`. An entry that was an
-  empty file before this Run appears as `ok`, not `skipped`, and the Run log
-  carries one untracked warning naming the files it repaired (#172).
+  `download.rescueRate` = `retryRescued / retryTotal`: the share of retried
+  downloads the second attempt rescued, whichever transient class failed.
+  `download.failed`, `download.statusHistogram`, `download.failureGroups`.
+  Each entry in `download.failures` carries its `class`; `failureGroups` groups
+  by `status` when the failure had one and by `class` when it did not, so a
+  rejected request — `class: "network"`, no status — is countable there (#178).
+  An entry whose `retried` is true is one the Transient retry was tried on and
+  still failed — a 403, a 5xx, a rejected request or a timeout. A 404, a 410,
+  any other 4xx, a failed write and a body that is not an image are never
+  retried, so their `retried` is false. An entry that was an empty file before
+  this Run appears as `ok`, not `skipped`, and the Run log carries one untracked
+  warning naming the files it repaired (#172). A `class: "timeout"` failure is
+  one the download's deadline aborted: the attempt spent its one budget — the
+  header stalled at the one-minute floor, or the body trickled past what remained
+  of the budget derived from its declared length (#179). It is not a session or
+  header problem, and it leaves no file under the Wallpaper's name.
+  A `class: "not-an-image"` failure is one the write-time check refused: the
+  body's head named none of JPEG, PNG, GIF or WebP, or its tail was cut short
+  (#181). It leaves no file under the Wallpaper's name either, so the next Run
+  tries it again. When one appears, fetch the URL by hand and look at it, then
+  decide whether the bytes are genuinely broken (an error page served with a
+  200, a truncated transfer) or the check is wrong (a valid image that falls
+  outside a tolerance window) — and record which. A guess here is how a false
+  rejection becomes permanent.
+  A `class: "write"` failure is one whose bytes arrived and passed the image
+  check but whose atomic write failed (a full disk, a missing directory): the
+  final name is created only by the rename, so the Mirror keeps what it held and
+  the next Run tries again. It is not a network failure and is not retried; read
+  the reason and check the disk.
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -145,9 +180,20 @@ Judge the report block by block:
   log written before #161 carries. Reading them: `nonConverged` / `emptyResult`
   now mean the gallery list did not answer — read whether
   `gallerySourceUnavailable` is set, then check the endpoint by hand.
-  `persistentFailures` / `emptyFiles` are Download-side, and a
-  `download.statusHistogram` full of 403s points at the CDN's header policy (the
-  403 retry), not at a session: no Cookie header is sent any more.
+  `persistentFailures` / `emptyFiles` are Download-side. `persistentFailures`
+  counts the failures whose `retried` is true — a second attempt was made and
+  still failed — whatever the class; `emptyFiles` cannot come from a current Run
+  (an empty body is refused as `not-an-image` before the write), so only an old
+  log carries it. A `download.statusHistogram` full of 403s points at the CDN's
+  header policy (the 403 branch of Transient retry), not at a session: no Cookie
+  header is sent any more. A `failureGroups` group carrying
+  `class: "timeout"` points at responses that stalled rather than at the
+  request; that class is retried once too, so a timeout group means both
+  attempts ran out. A `class: "not-an-image"` group points at what the CDN sent
+  rather than at the request; if it refuses real Wallpapers, the check's windows
+  are the suspect, not the file. A `class: "write"` group points at the disk or
+  the destination path rather than at the CDN: the bytes were fetched and
+  accepted. The next Run is the retry for anything that failed.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
   unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
   checked is not the same as checked-and-clean**.
@@ -189,12 +235,17 @@ Reading traps — the numbers that get misread:
   `combinedCount` alone says nothing, and by construction it now equals the
   list. Aggregation beyond that is not yet automated.
 
-Optimization leads to look for: low `rescueRate` ⇒ retry/header policy;
-`failureGroups` dominated by one status ⇒ that status's handling; high
-`avgDownloadMs` ⇒ batch-size/parallelism tuning; `gallery.mirror.missingFromDisk`
-⇒ a Wallpaper we do not have (the list carries the URL, so a re-download is
-possible); `extraOnDisk` ⇒ junk or a retired entry; a list failure ⇒ the
-endpoint's availability/`pageSize`, not the render.
+Optimization leads to look for: low `rescueRate` ⇒ the transient retry or the
+403 branch's header policy;
+`failureGroups` dominated by one status or class ⇒ that status's or class's
+handling (a `timeout` group ⇒ the CDN is stalling the response, not rejecting
+the request; a `not-an-image` group ⇒ fetch one of the URLs by hand first — the
+check refusing a real image is a false reject, not a CDN fact; a `write` group ⇒
+the disk or the destination path, not the CDN); high
+`avgDownloadMs` ⇒ batch-size/parallelism tuning;
+`gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
+the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;
+a list failure ⇒ the endpoint's availability/`pageSize`, not the render.
 
 Accept the Run when no defect is reported, or record the decision for every
 defect (accept / re-run / investigate) so the log stays the audit trail.
@@ -212,7 +263,7 @@ second copy either: they are above, in **Verify**.
   rejected, and the open questions. Read it before trusting a defect as new.
 - **CONTEXT.md** — domain vocabulary: Wallpaper, Wallpaper URL set, Site asset,
   Gallery list, Gallery total, Gallery state, Mirror, Mirror gap, Discovery
-  coverage, Content-hash skip, 403 retry, Run log, Run report, Run defect.
+  coverage, Content-hash skip, Transient retry, Run log, Run report, Run defect.
 - **docs/adr/** — decision history: 0001 network-first capture (retired by
   0018), 0002 run report in JSONL, 0003 ESM with tsx, 0004 Site asset filter,
   0005 persisted gallery total (superseded), 0006 the gallery list is the

@@ -132,7 +132,16 @@ const SITE: DownloadSite = {
 const fetchImpl: DownloadFetch = async () => ({
   status: 200,
   ok: true,
-  arrayBuffer: async () => Uint8Array.from(Buffer.from('a-new-wallpaper')).buffer,
+  // No declared length: the response is chunked, so the deadline would give it
+  // the flat cap. This Run downloads one small image well inside it.
+  headers: { get: () => null },
+  // A JPEG as the write-time image check reads it (#181): the SOI head, a body
+  // and the end-of-image marker. Any other bytes would be refused before the
+  // atomic write, and this cycle is about what a committed download leaves.
+  arrayBuffer: async () =>
+    Uint8Array.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+    ]).buffer,
 })
 
 describe('a Run round trip over a temporary data directory', () => {
