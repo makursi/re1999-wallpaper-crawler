@@ -119,7 +119,10 @@ The sub-domain that consumes the `ImageAsset`s, fetches each asset's URL, and
 hands the bytes to the storage mechanism, which puts them on disk under the
 asset's file name. A file already there is skipped only when it is complete; a
 0-byte file is fetched again, and the Run logs one untracked warning naming what
-it repaired (#172).
+it repaired (#172). Every attempt is bounded by a deadline derived from the
+response's declared length — a rate floor, a floor and a ceiling for the budget,
+and a flat cap when no length is declared — and an abort is a `failed` outcome
+of class `timeout` (#179).
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -128,10 +131,10 @@ A repaired empty file is `ok`, because the Run did fetch it this time.
 A `failed` outcome carries its class: `http` when the failure had an HTTP
 status, `network` when the request rejected or the write failed, `timeout` when
 the deadline aborted it, and `not-an-image` when the bytes failed the image
-check. The union declares all four; #179 and #181 add the `timeout` and
-`not-an-image` producers (#178). The Run report's failure entries carry the
-class, and `failureGroups` groups by status when there is one and by class when
-there is not.
+check. The union declares all four; #178 produces `http` and `network`, #179
+adds `timeout`, and #181 adds `not-an-image`. The Run report's failure entries
+carry the class, and `failureGroups` groups by status when there is one and by
+class when there is not.
 _Avoid_: result, status
 
 **Content-hash skip**:
@@ -282,7 +285,9 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 1. Download in parallel batches of `BATCH_SIZE`; skip files that are already
    complete — the final name exists and the file is non-empty (Content-hash
-   skip). A 0-byte file is downloaded again. No session cookie is sent.
+   skip). A 0-byte file is downloaded again. Each attempt is bounded by a
+   deadline derived from the declared length, and an abort is a `timeout`
+   failure that leaves no file; no session cookie is sent.
 2. On 403, retry once with full browser headers (403 retry).
 3. Summarize ok / skipped / failed + total size on disk, then refresh the
    Gallery state from the same list: compare it with the Mirror and record the

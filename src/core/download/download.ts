@@ -13,9 +13,17 @@
 //
 // This module writes no file of its own accord. It reads the Mirror twice — the
 // skip's size check, and the byte count the report carries after a write — and
-// hands the bytes to the mechanism, which the composition root binds. A failed
-// download carries its class: `http` when the site answered with a failing
-// status, `network` when the request rejected or the write failed.
+// hands the bytes to the mechanism, which the composition root binds.
+//
+// Every attempt has a deadline derived from the length the response declares
+// (#179). The HTTP client's own timeouts are per-chunk idle timers: a response
+// that trickles a small chunk inside every window never trips them, and because
+// a batch waits for every download in it, that one response would hold the batch
+// — and the Run — open before its report. A header budget covers the wait for
+// the response, then a body budget re-armed once `Content-Length` is known
+// covers the body; the abort ends the attempt. A failed download carries its
+// class: `timeout` when the deadline aborted it, `http` when the site answered
+// with a failing status, `network` when the request rejected or the write failed.
 
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
@@ -35,25 +43,88 @@ export class HttpError extends Error {
   }
 }
 
+// ── the download's deadline (#179) ─────────────────────────────────
+//
+// The budget is a pure function of the length the response declares, so its
+// corners are tested without waiting and only the abort itself needs the clock.
+// The numbers are constants, not configuration: they describe the program's own
+// download policy, not the owner's setup, and a knob would move the decision
+// into every environment file and out of the Run's config snapshot.
+
+/**
+ * The slowest rate a Wallpaper download is expected to make progress at, in
+ * bytes per second. The budget is the time that rate needs for the declared
+ * length, so a slow but legitimate download of a large Wallpaper completes while
+ * a stalled one fails: 25 KB/s is a phone-class link on a bad night.
+ */
+export const MIN_DOWNLOAD_RATE_BYTES_PER_SEC = 25 * 1024
+
+/**
+ * The shortest budget, for a small file: a minute covers connection setup, TLS
+ * and a slow first byte, so a slow start is not mistaken for a stalled download.
+ */
+export const MIN_DOWNLOAD_BUDGET_MS = 60_000
+
+/**
+ * The longest budget a declared length may ask for. Ten minutes caps what one
+ * slow-dripping attempt can cost, without refusing a legitimate 8 MB Wallpaper —
+ * the floor rate needs about 5.5 minutes for that.
+ */
+export const MAX_DOWNLOAD_BUDGET_MS = 600_000
+
+/**
+ * The budget when the response declares no length (a chunked response): there is
+ * no size to derive one from, so a flat five minutes stands in. It is a cap, not
+ * the rule; the size-derived budget is why a large file may take longer.
+ */
+export const NO_LENGTH_DOWNLOAD_BUDGET_MS = 300_000
+
+/**
+ * How long a download may take, from the length its response declares:
+ * `clamp(declaredLength / MIN_RATE, FLOOR, CEILING)`, and the flat cap when the
+ * response declares no length. A 2 MB Wallpaper gets about 80 s and an 8 MB one
+ * about 5.5 min.
+ */
+export function downloadBudgetMs(declaredLength: number | null): number {
+  if (declaredLength === null) return NO_LENGTH_DOWNLOAD_BUDGET_MS
+  const neededMs = (declaredLength / MIN_DOWNLOAD_RATE_BYTES_PER_SEC) * 1000
+  return Math.min(MAX_DOWNLOAD_BUDGET_MS, Math.max(MIN_DOWNLOAD_BUDGET_MS, Math.round(neededMs)))
+}
+
+/**
+ * The deadline aborted a download: the one failure an abort maps to. Its own
+ * error class lets `downloadOne` classify it `timeout` without inspecting a
+ * message, and it carries the budget that ran out.
+ */
+export class DownloadTimeoutError extends Error {
+  constructor(public budgetMs: number) {
+    super(`download timed out after ${budgetMs} ms`)
+  }
+}
+
 // ── the HTTP client, injected ──────────────────────────────────────
 //
 // The real client is undici's `fetch`, constructed by the composition root in
 // `src/infrastructure/http/`; a test passes a fake so the download contract
-// (headers, the 403 retry, the outcome shape) is proved without a socket. This
-// module imports no HTTP library: it receives the client it calls. The shape is
-// the smallest part of `fetch` this module uses.
+// (headers, the 403 retry, the deadline's signal, the outcome shape) is proved
+// without a socket. This module imports no HTTP library: it receives the client
+// it calls. The shape is the smallest part of `fetch` this module uses.
 
 /** The response fields a download reads. */
 export interface DownloadResponse {
   status: number
   ok: boolean
+  /** The headers the deadline reads `Content-Length` from. */
+  headers: { get: (name: string) => string | null }
   arrayBuffer: () => Promise<ArrayBuffer>
 }
 
-/** The request a download makes: headers, and a followed redirect. */
+/** The request a download makes: headers, a followed redirect and the deadline's signal. */
 export interface DownloadRequest {
   headers: Record<string, string>
   redirect: 'follow'
+  /** Aborting it ends the attempt: first the header budget, then the body's. */
+  signal: AbortSignal
 }
 
 /** The HTTP client Download calls. `undici`'s `fetch` is one. */
@@ -171,25 +242,82 @@ export async function downloadFile(
       })
     }
 
-    const response = await fetchImpl(url, { headers, redirect: 'follow' })
+    // One controller per attempt serves both phases: the header budget while
+    // waiting for the response, then the body budget re-armed once the response's
+    // length is known. `armDeadline` replaces the timer rather than adding one,
+    // and the attempt clears it in its `finally`, so no timer outlives a
+    // download — not even the one a 403 retry replaces.
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let armedBudgetMs = 0
 
-    if (response.status === 403 && !retry) {
-      return doRequest(true)
+    const clearDeadline = (): void => {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+    }
+    const armDeadline = (budgetMs: number): void => {
+      clearDeadline()
+      armedBudgetMs = budgetMs
+      timer = setTimeout(() => controller.abort(new DownloadTimeoutError(budgetMs)), budgetMs)
     }
 
-    if (!response.ok) {
-      throw new HttpError(response.status)
-    }
+    try {
+      // The header phase has no length to derive a budget from yet, so it uses
+      // the no-length cap.
+      armDeadline(NO_LENGTH_DOWNLOAD_BUDGET_MS)
+      const response = await fetchImpl(url, {
+        headers,
+        redirect: 'follow',
+        signal: controller.signal,
+      })
 
-    // The final name is the mechanism's to create: a write that fails commits
-    // nothing, so the final name keeps what it held — nothing, or the empty file
-    // the repair was about — and a temporary file may remain. Nothing here may
-    // touch the final name.
-    writeFile(dest, Buffer.from(await response.arrayBuffer()))
-    return { status: response.status, retried: retry }
+      if (response.status === 403 && !retry) {
+        clearDeadline()
+        return await doRequest(true)
+      }
+
+      if (!response.ok) {
+        throw new HttpError(response.status)
+      }
+
+      // The length is known now: replace the header budget with the body's. This
+      // is the phase a slow drip cannot survive and the one the client's
+      // per-chunk idle timer never catches.
+      armDeadline(downloadBudgetMs(declaredLengthOf(response)))
+      const payload = await response.arrayBuffer()
+
+      // The final name is the mechanism's to create: a write that fails commits
+      // nothing, so the final name keeps what it held — nothing, or the empty
+      // file the repair was about — and a temporary file may remain. Nothing
+      // here may touch the final name.
+      writeFile(dest, Buffer.from(payload))
+      return { status: response.status, retried: retry }
+    } catch (error) {
+      // An abort during either phase is the deadline running out. The client may
+      // reject with an `AbortError` of its own, so the signal decides, not the
+      // error's shape.
+      if (controller.signal.aborted) throw new DownloadTimeoutError(armedBudgetMs)
+      throw error
+    } finally {
+      clearDeadline()
+    }
   }
 
   return doRequest(false)
+}
+
+/**
+ * The response's declared length, or `null` when it declares none (a chunked
+ * response) or something that is not a length. An unparseable or negative
+ * `Content-Length` reads as "no length" rather than as a broken download, so it
+ * gets the flat cap instead of a guessed budget.
+ */
+function declaredLengthOf(response: DownloadResponse): number | null {
+  const declared = response.headers.get('content-length')
+  if (declared === null) return null
+  const length = Number(declared)
+  return Number.isFinite(length) && length >= 0 ? length : null
 }
 
 // ── batch download ─────────────────────────────────────────────────
@@ -233,19 +361,29 @@ export async function downloadOne(
     }
   } catch (err) {
     const status = err instanceof HttpError ? err.status : undefined
-    const failureClass: DownloadFailureClass = err instanceof HttpError ? 'http' : 'network'
     return {
       kind: 'failed',
       url: absUrl,
       filename,
       reason: String(err),
-      class: failureClass,
+      class: failureClassOf(err),
       status,
       // a failed 403 means the retry was attempted and still failed
       retried: status === 403 ? true : undefined,
       durationMs: Date.now() - start,
     }
   }
+}
+
+/**
+ * The class a failed download reports. The deadline's abort is its own class —
+ * not a network error — because it says "the CDN stalled" rather than "the
+ * connection failed".
+ */
+function failureClassOf(error: unknown): DownloadFailureClass {
+  if (error instanceof DownloadTimeoutError) return 'timeout'
+  if (error instanceof HttpError) return 'http'
+  return 'network'
 }
 
 /**
