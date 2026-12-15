@@ -973,7 +973,7 @@
 
 **决策**：
 
-- **失败结果带类别**。`DownloadOutcome` 的 `failed` 分支加 `class`；四值联合 `http` / `network` / `timeout` / `not-an-image` 一次定义（`DOWNLOAD_FAILURE_CLASSES` 同时供类型与读取器 schema 使用，避免两份字面量漂移）。本票只有两个生产者：`downloadOne` 把 `HttpError` 记为 `http`，把被拒绝的请求与失败的写记为 `network`；每个失败的 warn 行也带上 `class`。`status`、`retried` 与 403 重试的含义不变。
+- **失败结果带类别**。`DownloadOutcome` 的 `failed` 分支加 `class`；四值联合 `http` / `network` / `timeout` / `not-an-image` 一次定义（`DOWNLOAD_FAILURE_CLASSES` 同时供类型与读取器 schema 使用，避免两份字面量漂移）。本票只有两个生产者：`downloadOne` 把 `HttpError` 记为 `http`，把被拒绝的请求与失败的写记为 `network`；每个失败的 warn 行也带上 `class`。`status`、`retried` 与 403 重试的含义不变。（复核修正：联合现为五值，失败的写由 `write` 表示；见本日复核修正条。）
 - **报告与读取器**。`download.failures` 与顶层 `failures` 的每条失败都带 `class`；写入器的 `DownloadFailure` 要求它，读取器的 `ParsedFailure` 把它设为可选，旧日志仍能产生裁决。`failureGroups` 的组是判别联合：有状态按 `status` 分组，无状态按 `class` 分组——`{ status, count }` 或 `{ class, count }`；读取器 schema 同时接受新类组与旧日志的 status-only 组。
 - **其余报告键不动**。不新增 defect 类，不新增顶层报告键；`emptyFiles`、`persistentFailures`、`statusHistogram` 与 Mirror gap 的含义不变。`statusHistogram` 仍只数状态，无状态的失败不进它。
 - **设计笔记** `docs/notes/bounded-downloads.md` 按四段落地整份 spec 的决策树：由声明长度导出的截止（`clamp(length / 25 KB/s, 60 s, 10 min)`，无长度时 5 min 平顶；头阶段与体阶段共用一个 abort controller）；四类瞬时失败各重试一次且仅一次（403 升级浏览器头、5xx、网络错误、超时），404/410、非图片与失败的写不重试，无退避；图片按头表与尾规则检查（JPEG `FF D8 FF`、PNG、GIF、WebP，尾规则与容差窗口），拒绝即 `not-an-image`、不调用原子写、扩展名不与格式比对；失败类与分组视图；`Transient retry` 改名；无配置键；最坏情况是两次预算；开放的是存在判据与读时检查、误拒风险；被否决的是固定截止、只查头、程序内 Python/Pillow（及任何图像库/第二运行时）、配置键、退避/更大重试预算、流式读取、扩展名比对、重试永久失败、为失败类新增 defect/顶层键、读取器必填 class、保留独立 403 重试机制。
@@ -1009,7 +1009,7 @@
 
 - **第二个 Run 在写任何东西之前被拒绝**（#182）：同一解析后数据目录上的第二个 `run` 退出非零，打印一段中文说明，说明里带数据目录并告诉用户等前一个 Run 结束，或关闭启动它的窗口；两个不同数据目录的 Run 仍然并排跑，`check` 不取占用。不同时做 Gallery state 合并、不改 Run 日志名、不加配置键。
 - **占用是操作系统对象，不是文件**：Windows 用命名管道（`\\.\pipe\…`），Linux 用抽象 Unix 套接字（`\0…`），名字是固定前缀加解析后数据目录的 SHA-256 摘要；绑定是独占的，第二个 bind 的 `EADDRINUSE` 变成拒绝，holder 关闭句柄或进程死亡时名字立即释放。不创建文件、不删除、没有 staleness 规则；`path.resolve` 后的路径是输入，所以同一目录的两种拼法落在一个名字上。
-- **POSIX 只做 Linux，并且不跳过测试**：抽象命名空间是与命名管道同三性质的无路径对象——不落盘、独占、随进程结束释放——因此 `ubuntu-latest` 上的 `pnpm test` 真跑同一组断言；文件系统 Unix socket 因路径在 kill 后仍在而被否决，其余 POSIX 平台由模块明确拒绝，不回落。平台特异的命名只留在 `src/infrastructure/storage/run-claim.ts` 里。
+- **POSIX 只做 Linux，并且不跳过测试**：抽象命名空间是与命名管道同三性质的无路径对象——不落盘、独占、随进程结束释放——因此 `ubuntu-latest` 上的 `pnpm test` 真跑同一组断言；文件系统 Unix socket 因路径在 kill 后仍在而被否决，其余 POSIX 平台由模块明确拒绝，不回落。平台特异的命名只留在 `src/infrastructure/storage/run-claim.ts` 里。（复核修正：支持平台写明为 Windows；Linux 抽象套接字是 CI/测试平台支持，不是第二个支持平台；见本日复核修正条。）
 - **占用取在组合根，配置读完之后、`ensureDataLayout` 与 `createLogger` 之前**：layout 可能创建数据根、写版本标记，logger 会创建日志目录，所以放在它们后面就会在被拒前留下写入；迁移甚至可能先动目录。`bootstrapRun` 因此变成 async；layout 或 logger 在占用之后抛错时释放占用，`main` 在 `finally` 里释放，监听 handle 同时 `unref()`，所以 Run 结束后它不会吊住 Node 进程。`check` 不进这条路径。
 - **拒绝是类型化的**：`RunClaimError` 带 code、paths 与 message，`reportFailure` 与 `DataLayoutError` 走同一支——打印 `error.message` 本身并设退出码 1，不打印 `Fatal:`。e2e 断言输出里没有 `Fatal:`。
 - **记录与被否决的**：`docs/notes/concurrent-runs.md` 按四段写问题、已定、开放与被否决，点名 ADR 0009 的一次一个、ADR 0025 移除它、锁文件旧否决、Console 实例记录这个前身，以及原子写的能与不能；README 用中文点名拒绝；architecture 的树与测试行、`CONTEXT.md` 的 `Run claim (占用)` 与 `Run`、`CONTEXT-MAP.md` 的路径表、runbook 的 Run 步骤、`web-layer-removal.md` 的这条 Open 一起更新；HISTORY 的否决表补新行。被否决的：合并 Gallery state（只补四个症状里的两个，保不住共享日志与 `runId`）、改 Run 日志名（同秒碰撞在拒绝之后不再发生，名字是两个读者与 verdict 的契约）、独占锁文件（要过期判定，崩溃留下锁）、文件系统 Unix socket、程序级单实例占用（两个数据目录要能并排）、排队第二个 Run 或依靠 owner 一次只开一个、删除过期锁。不加 ADR、不加 report 键、不加缺陷类。
@@ -1043,7 +1043,7 @@
 **决策**：
 
 - **预算是声明长度的纯函数**（`downloadBudgetMs`，导出）：`clamp(declaredLength / MIN_RATE, FLOOR, CEILING)`，无声明长度（chunked）时用平顶。四个常量各带理由：`MIN_DOWNLOAD_RATE_BYTES_PER_SEC = 25 * 1024`——壁纸下载还能算「有进展」的最慢速率，25 KB/s 是坏夜里手机级链路的量级；`MIN_DOWNLOAD_BUDGET_MS = 60_000`——连接建立、TLS 与慢首字节不该被读成停滞，小文件至少给一分钟；`MAX_DOWNLOAD_BUDGET_MS = 600_000`——一次尝试的最坏成本，同时放行底速下的 8 MB（约 5.5 分钟）；`NO_LENGTH_DOWNLOAD_BUDGET_MS = 300_000`——chunked 响应没有尺寸可导出，平顶兜底，它是 cap 不是规则。2 MB → 81_920 ms（票面的「约 80 s」），8 MB → 327_680 ms（约 5.5 min）。不上配置键：这些数字描述程序自己的策略，不是 owner 的搭建，配置键会把决定挪进每份 env 并带出 Run 的配置快照。
-- **请求带 `AbortSignal`，两个阶段共用一个 `AbortController`**。等响应时先上「无长度平顶」的头预算；响应到达后读到 `Content-Length`，清掉头计时器、换成本次尝试的体预算——体读阶段才是慢滴熬不过去的地方，也正是客户端逐块空闲计时器抓不到的地方。`DownloadRequest` 因此多 `signal: AbortSignal`，`DownloadResponse` 因此暴露 `headers.get()`：仍是注入客户端的最小结构形状，`core/` 不 import 任何 HTTP 库。`armDeadline` 先清再设，`finally` 再清一次；一次 403 重试有自己的 controller 与计时器，旧的那只先清掉——一个下载结束后不留任何计时器。
+- **请求带 `AbortSignal`，两个阶段共用一个 `AbortController`**。等响应时先上「无长度平顶」的头预算；响应到达后读到 `Content-Length`，清掉头计时器、换成本次尝试的体预算——体读阶段才是慢滴熬不过去的地方，也正是客户端逐块空闲计时器抓不到的地方。`DownloadRequest` 因此多 `signal: AbortSignal`，`DownloadResponse` 因此暴露 `headers.get()`：仍是注入客户端的最小结构形状，`core/` 不 import 任何 HTTP 库。`armDeadline` 先清再设，`finally` 再清一次；一次 403 重试有自己的 controller 与计时器，旧的那只先清掉——一个下载结束后不留任何计时器。（复核修正：头阶段现在是 60 s 下限；响应到达后体计时器只拿一次尝试总预算的余额，头等待从同一份预算里扣；见本日复核修正条。）
 - **abort 就是失败，类别是 `timeout`**。客户端可能抛自己的 `AbortError`，也可能原样抛 `signal.reason`，所以判据是 `controller.signal.aborted` 而不是错误形状：`downloadFile` 在 catch 里把它翻译成 `DownloadTimeoutError`（带跑完的预算），`downloadOne` 用 `failureClassOf` 记成 `timeout`，`status` 缺省，报告的分组视图因此得到一个 `{ class: 'timeout', count }` 组。原子写从未被调用，所以没有文件拿走壁纸的名字。
 - **被否决的**：固定截止（评审最初的建议）——2 MB 在 7 KB/s 的慢链上是合法下载，固定截止会永远拒掉，预算必须由响应声明的长度导出；流式读 body / 用进度循环执行截止——载荷保持一个 buffer，截止用 abort；为截止、速率、重试次数加配置键；为失败类新增 defect 或报告顶层键（#178 已定）。这些在 `docs/notes/bounded-downloads.md` 与文末速查表里各有理由。
 - **记录**：`docs/notes/bounded-downloads.md` 的截止分支本来就写着这个决定，本票只把「`timeout` 与 `not-an-image` 尚未产出」那句改成现在时；`CONTEXT.md` 的 `Download`、`Download outcome` 与下载管线，架构树的 download 行，runbook 的 Download 读法、defect 读法与优化线索同步。不加 ADR：决定由设计笔记、词表与这条历史承载。
@@ -1082,7 +1082,7 @@
 - **403 的头部升级是一个 `escalateHeaders` 分支**。`headersFor(site, escalate)` 是唯一的头部策略；`retryDecisionFor` 是唯一的判据，403 是唯一返回 `escalateHeaders: true` 的类别，其他类别重发第一遍的头。旧代码里「403 且未重试就递归」的那条路径删除；两个机制并存会让下一次扩展重试漏掉其中一个。
 - **判据按尝试的阶段，而不是按错误类别**。一次尝试被标成 `request` 与 `commit` 两个阶段：读完 body 之后写文件（以及 #181 将加的图片检查）都落在 `commit`，那里的任何失败都不重试。于是「未知错误 = 网络错误 = 可重试」的兜底再也不会把新类别（如 `not-an-image`）误重试，#181 落地时不必再教规则认识它。
 - **`retried` 的含义不变，但不再由 403 反推**。`downloadFile` 仍返回 `{ status, retried }`；失败结果由带 `retried` 的终局错误携带，`downloadOne` 解包后 `retried: failure.retried || undefined`——重试过的 5xx、超时与被拒绝的请求都带 `retried: true`，报告的 `persistentFailures` 因此不再只数 403。成功结果在重试后同样 `retried: true`；outcome 形状与 `classifyOutcomes` 读到的键不变。
-- **每次尝试有自己的 controller 与截止**。`attemptDownload` 内建 controller/timer，重试调用它两次，所以每遍都从自己的头预算开始，再按声明长度换体预算；一个下载在超时下的最坏成本是两次预算（平顶各 5 分钟时 10 分钟，声明长度时是 2 × 60 s..600 s）。
+- **每次尝试有自己的 controller 与截止**。`attemptDownload` 内建 controller/timer，重试调用它两次，所以每遍都从自己的头预算开始，再按声明长度换体预算；一个下载在超时下的最坏成本是两次预算（平顶各 5 分钟时 10 分钟，声明长度时是 2 × 60 s..600 s）。（复核修正：头阶段用 60 s 下限，体计时器只拿同一份尝试预算的余额；最坏成本仍是两份预算；见本日复核修正条。）
 - **记录**：`CONTEXT.md` 的 `403 retry` 改名 `Transient retry`，`Run 稳定性`、`Download` 词条与下载管线第 2 步同步；runbook 的 `rescueRate`、失败条目的 `retried`、`persistentFailures`、defect 读法与优化线索改按新名与更宽类别；`README.md` 结构第 3 步、`AGENTS.md` 的 gotcha、架构树的 download 行、`run.service.ts` 与 `http.ts` 的模块头、`docs/notes/bounded-downloads.md` 的最坏情况与改名段一起改。不加 ADR，不加配置键，不加报告键，不改读取器。
 - **被否决的**：保留独立的 403 重试机制与旧名；重试之间退避或把重试预算做得大于一次；按 `status === 403` 在 `downloadOne` 反推「重试过」；重试 404/410、非图片或失败的写；为截止、速率或重试次数加配置键。理由见设计笔记与文末速查表（本轮给「按 status 反推」补一行）。
 
@@ -1148,6 +1148,40 @@
 - **阶段标签让新增失败类自动不被重试。** #180 把读完 body 之后标成 `commit`，本票的检查因此不必让重试规则认识 `not-an-image`；HTML 用例先答 HTML 再答 JPEG，若标签失效、检查被当成可重试失败，第二次就会成功并让测试变红。重试规则与失败类可以各自生长。
 - **容差窗口就是误拒风险，必须配一条人工处置。** 一个被误拒的合法图片会永远重试；光有窗口数字不够，报告要带 class 与 reason，runbook 要写清「手工取 URL 看一眼，判断是检查错还是文件坏」。没有这个动作，红线上没人能判定哪边该改。
 - **不引入图像库的证明是语料，不是口号。** 1095 个真文件、0 拒绝，比「四字节表加字节搜索应该够」有分量；而写时检查只读一个已经拿到的 buffer，才让这个证明成立。
+
+---
+
+### 2026-12-15 — 复核修正：一次尝试只花一份预算，失败的写有自己的类（spec #176 / #177 两轴 review）
+
+**触因**：规格 #176 / #177 的 integration 分支经两轴评审。标准轴指出：临时文件注释仍以「两个并发 Run」为由，而 #182 已经拒绝并发 Run；`image-check.ts` 没有镜像单测；新散文仍用退役词 `403 retry` / `header escalation`；README 把图片检查说了两遍；`endOf` 名不副实；`download.ts` 同时拥有预算策略、重试规则、分类与批量编排，并且分类有两处 switch、错误有两层包装；`hasErrorCode` 在 `data-layout.ts` 与 `run-claim.ts` 重复。规格轴指出：声明的「两次预算」上界不成立——5 分钟头预算后再给最长 10 分钟的体预算，一次尝试可达 15 分钟、一个下载可达 30 分钟，而 #180 的矛盾句说两次预算；失败的写被记成 `network`；Linux 抽象套接字被写得像第二个支持平台。两条轴都要求保留已定的规格决定，只修实现与活散文。
+
+**决策**：
+
+- **一次尝试一份预算**（#179 的修正）：头阶段没有长度可导出预算，用 `MIN_DOWNLOAD_BUDGET_MS`（60 s）；响应到达后从尝试起点算起，体计时器只拿 `downloadBudgetMs(declaredLength)` 的余额（无长度时是 5 分钟平顶），头等待不再额外叠加。两次尝试因此至多两份预算：10 分钟上限下 20 分钟；头本身停滞时是两份 60 s。`download.test.ts` 的 fake timer 改为 60 s 与 `2 × 81_920`，新增「头等 30 s、体只剩 51_920 ms」的余额用例。
+- **失败的写有自己的类**：`DOWNLOAD_FAILURE_CLASSES` 增 `write`（五值）；commit 阶段除 `not-an-image` 外都是 `write`；`network` 只表示请求被拒。Run-log 读取器从同一联合生成 schema，class 仍可选，旧日志照读。
+- **一个分类器，一个错误**：`failureShapeOf(phase, cause)` 同时决定 class、status、可重试性与是否升级头；重试规则与 failed outcome 都读它。`DownloadAttemptError`、`DownloadError`、`attemptErrorOf` 合为 `DownloadFailureError`（phase/cause/retried），`attemptDownload` 返回成功/失败结果而不是再包一层；`retryDecisionFor` 与 `failureClassOf` 删除。新增失败类只需改分类器一处。
+- **纯预算与共享小助手各归其位**：`downloadBudgetMs` 与四个常量迁到 `src/core/download/download-budget.ts`，镜像测试 `download-budget.test.ts`；`hasErrorCode` 抽到 `src/infrastructure/storage/error-code.ts`，数据布局与 Run 占用共同导入，补 `error-code.test.ts`；架构树同步。
+- **镜像测试与命名**：新增 `image-check.test.ts`（头表四格式与未知头、JPEG 512 / PNG 64 / GIF 64 边界、WebP RIFF 长度与尾随字节、不比较扩展名），`image-check.ts` 的 `endOf` 改名 `tailRefusalOf`；架构树改称 unit-tested。`download.test.ts` 的八条边界继续作为接线守卫。
+- **活散文对齐**：`atomic-write.ts` 的唯一 token 理由改为「与中断 Run 留下的 `.part` 不再相撞，程序从不删除遗留」；`atomic-write.md` 的 Settled 与 Rejected 同步并指向 `concurrent-runs.md`（#182 已拒绝并发 Run）；README 删掉结构第 3 步重复的图片检查；`AGENTS.md`、`CONTEXT.md`、`download.ts` 与 runbook 用 `Transient retry` 与「403 分支升级头」；`CONTEXT.md` 的 `Download`、`Download outcome`、`Run claim`，runbook、`bounded-downloads.md`、`CONTEXT-MAP.md` 与 architecture 的截止/类别/平台说明同步（`bounded-downloads.md` 的 Rejected 增一条「头预算 + 完整体预算」）；runbook 增补 `write` 的读法与线索。
+- **平台范围写明**：支持平台是 Windows，占用是命名管道；Linux 的抽象 Unix 套接字是 CI/测试平台支持（同样不落盘、独占、随进程释放），其余 POSIX 仍拒绝。`run-claim.ts`、`bootstrap.ts`、`concurrent-runs.md`、architecture、`CONTEXT.md`、runbook 与 README 同说；实现与在 ubuntu CI 真跑的测试保留。
+- **被更正的本日旧句**（不改写它们的日期记录）：#179 的「先上无长度平顶的头预算」与 #180 的「平顶各 5 分钟时 10 分钟」由「一次尝试一份预算、头等待从余额里扣」取代；#178 的「四值联合」与「失败的写记为 network」由五值与 `write` 取代；#180 / #181 提到的 `retryDecisionFor` / `failureClassOf` / `DownloadError` 由单一 `failureShapeOf` 与 `DownloadFailureError` 取代。
+
+**验证**：
+
+- 先红：只写测试、实现未动时，`download-budget.test.ts`、`error-code.test.ts`、`download.test.ts` 因模块/导入不存在而无法加载（`Cannot find module ...`），`run-log.test.ts` 的 `reads the class a failed write carries` 失败（`expected null not to be null`）；`image-check.test.ts` 17 条对既有实现即绿（它镜像的是已有纯模块）。合计 **4 failed | 1 passed (5 files)**、**1 failed | 52 passed (53 tests)**。
+- 再把新测试对着旧 `download.ts` 与 `report.ts` 跑（只暂存这两个文件，测试与 `download-budget.ts` 保留）：**5 failed | 40 passed (45)**——`counts the header wait against the same attempt budget` 在 30 s 头等待 + 51_920 ms 体余额处第一个信号仍未 abort（旧头预算是 5 分钟）；`fails a request that never answers`、`retries a timeout once` 与批次用例在 60 s 推进下超时（旧头预算 5 分钟）；`classifies a failed write as write` 得到 `network`。
+- 实现后：相关组 **13 files / 159 tests** 绿；四件套 `pnpm fmt:check`（74 files）、`pnpm lint`（66 files / 185 rules，0 warning 0 error）、`pnpm typecheck` 0、`pnpm test` **31 files / 316 tests**（基线 28 / 295，新增 3 文件 / 21 条：image-check 17、error-code 2、run-log write 1、header-wait 1；4 条预算角落从 download.test 搬到 download-budget.test，计数不变）。
+- 合并 integration 分支后再跑四件套，数字不变；未推、未开 PR、未改 issue/label。
+- 没有做的：没有真跑一次 2 GB Run，也没有真实网络停滞；所有截止行为仍由 fake timer 证明。
+
+**教训**：
+
+- **「两个阶段各有一份预算」不是「一次尝试一份预算」。** 最坏情况要按一次尝试的墙钟时间算；头阶段没有长度时用下限，响应后只发余额，「两次尝试两份预算」才成真。
+- **分类与重试是同一个判断。** 各有一个 switch 时新增一类要改两处；合成一个 shape 后，错误只带阶段/原因/是否重试，outcome 与规则读同一个答案。
+- **失败原因要按规范定义命名。** `network` 只表示请求被拒；写失败既不是网络也不是 CDN 的责任，给它 `write`，runbook 才能把处置指到磁盘。
+- **纯模块要有自己的镜像测试。** 只经由 `downloadOne` 覆盖时边界虽然绿，却不是检查模块自己的契约；`image-check.test.ts` 与 `download-budget.test.ts` 让纯规则不依赖下载接线。
+- **支持平台不能靠「代码在这些平台能跑」推断。** Linux 抽象套接字是为了让 Ubuntu CI 证明同一承诺；写明它是测试平台支持，才不会把「实现存在」读成「平台受支持」。
+- **文档里的旧句子也是代码的断言。** 新的复核条目明确取代了哪些旧句，比静默改写日期记录更符合本仓的规则。
 
 ---
 

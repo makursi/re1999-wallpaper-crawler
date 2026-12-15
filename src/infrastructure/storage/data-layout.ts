@@ -35,6 +35,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { writeFileAtomically } from './atomic-write.js'
+import { hasErrorCode } from './error-code.js'
 
 /** The layout this program understands. A newer one is a refusal, not a guess. */
 export const DATA_LAYOUT_VERSION = 1
@@ -327,11 +328,6 @@ export type EnsureDataLayoutResult =
 function writeMarker(file: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   writeFileAtomically(file, `${JSON.stringify({ version: DATA_LAYOUT_VERSION }, null, 2)}\n`)
-}
-
-/** Whether an unknown thrown value is a Node error with this `code`. */
-function hasErrorCode(error: unknown, code: string): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === code
 }
 
 function isCrossDevice(error: unknown): boolean {

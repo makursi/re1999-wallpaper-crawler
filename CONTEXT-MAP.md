@@ -80,6 +80,8 @@
 | The one command                                | `scripts/wallpaper.ts` (dispatches `run` or `check`) |
 | Discovery (the list → the Run's assets)        | `src/core/discovery/discovery.ts` |
 | Download                                       | `src/core/download/download.ts` |
+| The download's budget policy                   | `src/core/download/download-budget.ts` |
+| The write-time image check                     | `src/core/download/image-check.ts` |
 | The pre-commit branch guard                    | `scripts/check-branch.mjs` |
 
 The tests mirror the modules they test under `tests/src/`, under the same

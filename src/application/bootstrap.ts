@@ -11,10 +11,11 @@
 //   1. The configuration is read once (`loadConfig`). An unusable one throws the
 //      schema's `ZodError` here, before anything is written.
 //   2. A Run claims its resolved data directory with an OS-held object — a
-//      named pipe, or on Linux an abstract Unix socket: no file is created and
-//      there is no staleness rule. A second Run on that directory throws its
-//      typed refusal here, before the layout step can write or move anything.
-//      A check takes no claim.
+//      Windows named pipe (the supported platform), or a Linux abstract Unix
+//      socket for CI/test-platform support: no file is created and there is no
+//      staleness rule. A second Run on that directory throws its typed refusal
+//      here, before the layout step can write or move anything. A check takes
+//      no claim.
 //   3. The data directory is brought to the layout this program understands. An
 //      unrecognised or newer layout throws its Chinese refusal here, also before
 //      anything is written.

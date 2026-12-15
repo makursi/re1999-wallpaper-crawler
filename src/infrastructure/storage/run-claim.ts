@@ -3,16 +3,18 @@
 // A second `wallpaper run` on the same resolved data directory would share one
 // Run log and lose a Gallery-state update, so it is refused before it writes
 // anything. The claim is an operating-system object rather than a file: a
-// Windows named pipe, or on Linux the abstract Unix socket, whose name carries a
-// hash of the resolved data directory. Binding it is exclusive, and the name is
-// free again the moment its holder closes the handle or dies — so there is no
-// file to delete and no "is this lock old enough" judgement to get wrong.
+// Windows named pipe, whose name carries a hash of the resolved data directory.
+// Binding it is exclusive, and the name is free again the moment its holder
+// closes the handle or dies — so there is no file to delete and no "is this
+// lock old enough" judgement to get wrong.
 //
 // The name is derived from `path.resolve(dataRoot)`, so two spellings of one
 // directory make the same name and two data directories make two names. Windows
-// named pipes and Linux abstract sockets both exist without a filesystem path
-// and are released by the kernel when the process ends; other POSIX systems are
-// out of scope because a pathname socket would persist after a kill. The
+// is the program's supported platform and the named pipe is its object. The
+// Linux abstract Unix socket exists so the Ubuntu CI suite exercises the same
+// promise on a test platform; it has the same three properties — no filesystem
+// path, exclusive bind and release with the process. Other POSIX systems are out
+// of scope because a pathname socket would persist after a kill. The
 // platform-specific naming lives here and nowhere else.
 //
 // `check` never takes a claim: it writes nothing, and asking "what happened"
@@ -22,6 +24,8 @@ import { createHash } from 'node:crypto'
 import * as net from 'node:net'
 import * as path from 'node:path'
 import process from 'node:process'
+
+import { hasErrorCode } from './error-code.js'
 
 /** The claim's name prefix; the data directory's hash follows it. */
 const CLAIM_NAME_PREFIX = 're1999-wallpaper-run-'
@@ -56,11 +60,6 @@ export interface RunClaim {
   release: () => void
 }
 
-/** Whether an unknown thrown value is a Node error with this `code`. */
-function hasErrorCode(error: unknown, code: string): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === code
-}
-
 /** The OS object's name: the prefix and a hash of the resolved data directory. */
 function claimNameOf(resolvedDataRoot: string): string {
   const digest = createHash('sha256').update(resolvedDataRoot).digest('hex').slice(0, 32)
@@ -69,17 +68,17 @@ function claimNameOf(resolvedDataRoot: string): string {
 
 /**
  * The address of the OS object for a resolved data directory: a Windows named
- * pipe, or a Linux abstract Unix socket (a leading NUL names the abstract
- * namespace, where no filesystem path is created). Any other platform is
- * refused: it has no such pathless object, and a pathname socket would leave a
- * file behind after a kill.
+ * pipe, or a Linux abstract Unix socket for the CI/test platform (a leading NUL
+ * names the abstract namespace, where no filesystem path is created). Any other
+ * platform is refused: it has no such pathless object, and a pathname socket
+ * would leave a file behind after a kill.
  */
 function claimAddressOf(resolvedDataRoot: string): string {
   const name = claimNameOf(resolvedDataRoot)
   if (process.platform === 'win32') return `\\\\.\\pipe\\${name}`
   if (process.platform === 'linux') return `\0${name}`
   throw new Error(
-    `the Run claim has no pathless OS object on ${process.platform}: it is defined on Windows (named pipe) and Linux (abstract Unix socket)`,
+    `the Run claim has no pathless OS object on ${process.platform}: it is defined for Windows (named pipe) and the Linux test platform (abstract Unix socket)`,
   )
 }
 

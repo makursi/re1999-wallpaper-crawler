@@ -27,8 +27,9 @@ without bringing back the staleness problem a lock file carries. (#182)
   from a finished Run. Two Runs on different data directories still run side by
   side, and `check` takes no claim and keeps working while a Run is in flight.
 - **The claim is an OS object, not a file.** One name per resolved data
-  directory: a Windows named pipe (`\\.\pipe\...`) or, on Linux, an abstract Unix
-  socket (`\0...`). Binding is exclusive — a second bind fails with
+  directory: a Windows named pipe (`\\.\pipe\...`) or, on Linux only as
+  CI/test-platform support, an abstract Unix socket (`\0...`). Binding is
+  exclusive — a second bind fails with
   `EADDRINUSE`, which becomes the refusal — and the name is free again the
   moment the holder closes its handle or dies. Nothing is created on disk,
   nothing is deleted, and there is no "is this lock old enough" judgement:
@@ -51,7 +52,9 @@ without bringing back the staleness problem a lock file carries. (#182)
   releases it through the OS.
 - **Linux's abstract socket is what lets the Ubuntu CI suite exercise the
   promise.** The program's supported platform is Windows, and the named pipe is
-  its object. The ticket's tests must run, not be skipped, on `ubuntu-latest`,
+  its object; the Linux abstract socket is CI/test-platform support, not a second
+  supported platform. The ticket's tests must run, not be skipped, on
+  `ubuntu-latest`,
   and a pathname Unix socket was rejected because its path would persist after a
   kill — the same staleness problem in a new shape. An abstract socket has the
   same three properties as the named pipe: no filesystem path, exclusive bind,
@@ -92,7 +95,8 @@ without bringing back the staleness problem a lock file carries. (#182)
   claim module refuses those platforms instead of silently falling back. What
   would settle it is a supported macOS/BSD target and a decision for a different
   pathless OS facility (or an explicit accepted cleanup rule); the fallback is
-  that the claim is defined on Windows and Linux only.
+  that the claim is defined on Windows, with the Linux abstract socket for
+  CI/test-platform support only, and other POSIX platforms are refused.
 - **Claims across machines or network shares.** The claim is one machine's
   kernel object, so two machines sharing a data directory over a network do not
   see each other's claim. This is not a supported deployment today. What would

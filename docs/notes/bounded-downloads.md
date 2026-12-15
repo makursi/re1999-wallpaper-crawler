@@ -26,21 +26,27 @@ whole spec.
   `FLOOR` 60 s and `CEILING` 10 min; a response that declares no length (a
   chunked response) gets a flat 5 min cap. A 2 MB Wallpaper therefore gets about
   80 s and an 8 MB one about 5.5 min. The numbers are constants with a reason,
-  not configuration. Two phases share one abort controller: a header budget
-  while waiting for the response, then a body budget re-armed once the length is
-  known; the body phase is the one a slow drip cannot survive. An abort is the
-  failure and is classified `timeout`, not `network`.
+  not configuration, and `src/core/download/download-budget.ts` owns them. One
+  attempt has one budget. Two phases share one abort controller: the header
+  phase, which has no length yet, is bounded by the 60 s floor; once the response
+  arrives the body timer is re-armed to what remains of
+  `downloadBudgetMs(declaredLength)` counted from the attempt's start, so the
+  header wait is spent from the same budget rather than added to it. The body
+  phase is the one a slow drip cannot survive. An abort is the failure and is
+  classified `timeout`, not `network`.
 - **Four transient classes get one more attempt, and only those** (#180): a 403
-  (still escalating to the full browser headers), a 5xx (500, 502, 503, 504), a
-  network error and a timeout. At most two attempts per download. No other 4xx
-  including 404 and 410, a body that is not an image and a failed write are not
-  retried — the next Run is their retry. There is no delay between attempts:
+  (whose branch escalates to the full browser headers), a 5xx (500, 502, 503,
+  504), a rejected request (class `network`) and a timeout. At most two attempts
+  per download. No other 4xx including 404 and 410, a body that is not an image
+  and a failed write are not retried — the next Run is their retry. There is no
+  delay between attempts:
   the retry's value is "this time the connection held", not "the server
   recovered after a wait", and a Run of a thousand files cannot afford to
   sleep. `retried` keeps its meaning — a second attempt was made — and a 403 on
   the second attempt is not retried again. One retry rule with a per-class
-  header policy: the 403 escalation is a branch of it, not a second mechanism. A
-  failed outcome after the retry carries `retried: true` whatever its class.
+  header policy: the 403 branch escalates as part of it, not as a second
+  mechanism. A failed outcome after the retry carries `retried: true` whatever
+  its class.
 - **A download is committed only if it is an image** (#181). The head names the
   format: JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, and WebP
   `52 49 46 46` with `WEBP` at offset 8 — the formats the Wallpaper-file
@@ -63,13 +69,15 @@ whole spec.
   pass in Node took 133 ms and also catches truncation, which the head alone
   cannot.
 - **A failure says what kind it was** (#178). A failed download outcome carries
-  a class from the four-value union: `http` (it had a status), `network` (the
-  request rejected, or the write failed), `timeout` (the deadline aborted it)
-  and `not-an-image` (the bytes failed the check). The union declares all four;
-  #178 produced `http` and `network`, #179 added `timeout`, and #181 added
-  `not-an-image`. The report's failure entries carry the class; the
-  Run-log reader accepts a log written before the class existed by making it
-  optional, and still produces a verdict for that log. The grouped failure view
+  a class from the five-value union: `http` (it had a status), `network` (the
+  request rejected), `timeout` (the deadline aborted it), `not-an-image` (the
+  bytes failed the check) and `write` (the commit failed after the bytes were in
+  hand, other than the image check's refusal). The union declares all five; #178
+  produced `http` and `network`, #179 added `timeout`, #181 added `not-an-image`,
+  and the review of spec #176 split the failed write out of `network` as `write`.
+  The report's failure entries carry the class; the Run-log reader accepts a log
+  written before the class existed by making it optional, and still produces a
+  verdict for that log. The grouped failure view
   groups by status when a failure has one and by class when it does not, so a
   rejected request is countable: an entry is `{ status, count }` for an
   HTTP-status failure and `{ class, count }` for a class-only failure, and the
@@ -88,10 +96,12 @@ whole spec.
   snapshot, and these numbers describe the program's own policy rather than the
   owner's setup.
 - **The worst case is stated.** A pathological CDN can cost two budgets per
-  file, because of the retry: each attempt carries its own deadline, so a
-  download whose two attempts both time out costs two budgets — up to 20 minutes
-  at the ten-minute ceiling. With four downloads in flight that is a slow Run,
-  not a lost one — and the report now says `timeout` when it happens.
+  file, because of the retry: each attempt spends at most one budget, and its
+  header wait is counted against that budget rather than added to it. Both
+  attempts timing out therefore costs at most two budgets — up to 20 minutes at
+  the ten-minute ceiling, and two one-minute floors when the header itself
+  stalls. With four downloads in flight that is a slow Run, not a lost one — and
+  the report now says `timeout` when it happens.
 - **Records and no ADR.** This note and the `HISTORY.md` entry carry the
   decision; the glossary's `Download outcome` states the class (#178) and
   `Transient retry` replaced `403 retry` (#180). The change is narrow and cheap
@@ -124,6 +134,12 @@ whole spec.
   five-minute cap; that is a slow link, not a broken one. The budget has to be
   derived from the response's own size so a legitimate slow download completes
   while a stalled one fails.
+- **A header budget followed by a full body budget.** That let one attempt spend
+  up to 15 minutes — five for the header plus ten for the body — so the stated
+  "two budgets per download" understated what the code could spend. One attempt
+  has one budget: the header uses the 60 s floor and the body timer receives the
+  remainder counted from the attempt's start, which makes the two-budget worst
+  case true.
 - **A head-only image check.** The head is what the review asked for and it is
   not enough: a truncated JPEG's first four bytes are perfectly valid, so the
   file would be committed, skipped for ever and counted as present — the one
