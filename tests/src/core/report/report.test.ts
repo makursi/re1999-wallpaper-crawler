@@ -49,6 +49,7 @@ describe('classifyOutcomes', () => {
         url: 'https://cdn/missing.jpg',
         filename: 'missing.jpg',
         status: 404,
+        class: 'http',
         reason: 'HTTP 404',
         retried: false,
       },
@@ -57,6 +58,7 @@ describe('classifyOutcomes', () => {
         url: 'https://cdn/blocked.jpg',
         filename: 'blocked.jpg',
         status: 403,
+        class: 'http',
         reason: 'HTTP 403',
         retried: true,
       },
@@ -82,8 +84,81 @@ describe('classifyOutcomes', () => {
       { status: '404', count: 1 },
     ])
     expect(m.failures).toEqual([
-      { url: 'https://cdn/missing.jpg', status: 404, reason: 'HTTP 404', retried: false },
-      { url: 'https://cdn/blocked.jpg', status: 403, reason: 'HTTP 403', retried: true },
+      {
+        url: 'https://cdn/missing.jpg',
+        status: 404,
+        class: 'http',
+        reason: 'HTTP 404',
+        retried: false,
+      },
+      {
+        url: 'https://cdn/blocked.jpg',
+        status: 403,
+        class: 'http',
+        reason: 'HTTP 403',
+        retried: true,
+      },
+    ])
+  })
+
+  it('groups a failure with no status under its class and keeps the class on the entry', () => {
+    const m = classifyOutcomes([
+      ok('https://cdn/a.jpg', 'a.jpg'),
+      {
+        kind: 'failed',
+        url: 'https://cdn/missing.jpg',
+        filename: 'missing.jpg',
+        status: 404,
+        class: 'http',
+        reason: 'HTTP 404',
+        retried: false,
+      },
+      {
+        kind: 'failed',
+        url: 'https://cdn/reset.jpg',
+        filename: 'reset.jpg',
+        class: 'network',
+        reason: 'TypeError: fetch failed',
+        retried: false,
+      },
+      {
+        kind: 'failed',
+        url: 'https://cdn/reset-again.jpg',
+        filename: 'reset-again.jpg',
+        class: 'network',
+        reason: 'TypeError: fetch failed',
+        retried: true,
+      },
+    ])
+
+    expect(m.failed).toBe(3)
+    expect(m.persistentFailures).toBe(1)
+    // A status-less failure has no status to count; its class is the group.
+    expect(m.statusHistogram).toEqual({ 200: 1, 404: 1 })
+    expect(m.failureGroups).toEqual([
+      { class: 'network', count: 2 },
+      { status: '404', count: 1 },
+    ])
+    expect(m.failures).toEqual([
+      {
+        url: 'https://cdn/missing.jpg',
+        status: 404,
+        class: 'http',
+        reason: 'HTTP 404',
+        retried: false,
+      },
+      {
+        url: 'https://cdn/reset.jpg',
+        class: 'network',
+        reason: 'TypeError: fetch failed',
+        retried: false,
+      },
+      {
+        url: 'https://cdn/reset-again.jpg',
+        class: 'network',
+        reason: 'TypeError: fetch failed',
+        retried: true,
+      },
     ])
   })
 
@@ -126,6 +201,7 @@ describe('buildRunReport', () => {
       url: 'https://cdn/b.jpg',
       filename: 'b.jpg',
       status: 403,
+      class: 'http',
       reason: 'HTTP 403',
       retried: true,
     },
