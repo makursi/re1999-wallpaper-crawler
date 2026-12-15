@@ -117,7 +117,10 @@ Judge the report block by block:
   request — `class: "network"`, no status — is countable there (#178). An entry
   that was an empty file before this Run appears as `ok`, not `skipped`, and
   the Run log carries one untracked warning naming the files it repaired
-  (#172).
+  (#172). A `class: "timeout"` failure is one the download's deadline aborted:
+  the response stalled, or trickled past the budget derived from its declared
+  length (#179). It is not a session or header problem, and it leaves no file
+  under the Wallpaper's name.
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -151,7 +154,9 @@ Judge the report block by block:
   `gallerySourceUnavailable` is set, then check the endpoint by hand.
   `persistentFailures` / `emptyFiles` are Download-side, and a
   `download.statusHistogram` full of 403s points at the CDN's header policy (the
-  403 retry), not at a session: no Cookie header is sent any more.
+  403 retry), not at a session: no Cookie header is sent any more. A
+  `failureGroups` group carrying `class: "timeout"` points at responses that
+  stalled rather than at the request, and the next Run is the retry.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
   unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
   checked is not the same as checked-and-clean**.
@@ -195,7 +200,8 @@ Reading traps — the numbers that get misread:
 
 Optimization leads to look for: low `rescueRate` ⇒ retry/header policy;
 `failureGroups` dominated by one status or class ⇒ that status's or class's
-handling; high `avgDownloadMs` ⇒ batch-size/parallelism tuning;
+handling (a `timeout` group ⇒ the CDN is stalling the response, not rejecting
+the request); high `avgDownloadMs` ⇒ batch-size/parallelism tuning;
 `gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
 the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;
 a list failure ⇒ the endpoint's availability/`pageSize`, not the render.

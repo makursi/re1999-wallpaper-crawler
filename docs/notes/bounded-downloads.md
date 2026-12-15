@@ -61,14 +61,14 @@ whole spec.
   a class from the four-value union: `http` (it had a status), `network` (the
   request rejected, or the write failed), `timeout` (the deadline aborted it)
   and `not-an-image` (the bytes failed the check). The union declares all four
-  from #178; only `http` and `network` are produced until #179 and #181 add the
-  other two. The report's failure entries carry the class; the Run-log reader
-  accepts a log written before the class existed by making it optional, and
-  still produces a verdict for that log. The grouped failure view groups by
-  status when a failure has one and by class when it does not, so a rejected
-  request is countable: an entry is `{ status, count }` for an HTTP-status
-  failure and `{ class, count }` for a class-only failure, and the reader
-  tolerates an old log whose groups are `{ status, count }` only. Everything
+  from #178; #178 produced `http` and `network`, #179 adds `timeout`, and #181
+  adds `not-an-image`. The report's failure entries carry the class; the
+  Run-log reader accepts a log written before the class existed by making it
+  optional, and still produces a verdict for that log. The grouped failure view
+  groups by status when a failure has one and by class when it does not, so a
+  rejected request is countable: an entry is `{ status, count }` for an
+  HTTP-status failure and `{ class, count }` for a class-only failure, and the
+  reader tolerates an old log whose groups are `{ status, count }` only. Everything
   else in the report keeps its meaning: no new defect class, no new top-level
   report key, and `emptyFiles`, `persistentFailures`, `statusHistogram` and the
   Mirror gap are unchanged. The per-file warn line carries the class beside the

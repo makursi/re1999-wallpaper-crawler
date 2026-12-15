@@ -1001,6 +1001,42 @@
 
 ---
 
+### 2026-12-15 — 下载有了截止：预算由声明长度导出，超时是 `timeout`（spec #176 / 票 #179）
+
+**触因**：HTTP 客户端自己的超时是**逐块空闲计时器**：每来一个 chunk 就重置，所以一个「每次都在窗口内挤一小块」的响应永远不触发它们；程序自己又没有截止，而一个批次要等齐批次里的每一个下载，于是这样一条响应能把 Run 卡在写出 `run_report` 之前。这正是 runbook 警告过的那种读法——「Run 停了」会被读成「Run 失败」，而 owner 手上不会有别的证据。spec #176 把下载的三条承诺加上第四问拆成 #178–#181：#178 给了失败类别，本票给每个下载一个自己时限，并在超时后 abort 它。
+
+**决策**：
+
+- **预算是声明长度的纯函数**（`downloadBudgetMs`，导出）：`clamp(declaredLength / MIN_RATE, FLOOR, CEILING)`，无声明长度（chunked）时用平顶。四个常量各带理由：`MIN_DOWNLOAD_RATE_BYTES_PER_SEC = 25 * 1024`——壁纸下载还能算「有进展」的最慢速率，25 KB/s 是坏夜里手机级链路的量级；`MIN_DOWNLOAD_BUDGET_MS = 60_000`——连接建立、TLS 与慢首字节不该被读成停滞，小文件至少给一分钟；`MAX_DOWNLOAD_BUDGET_MS = 600_000`——一次尝试的最坏成本，同时放行底速下的 8 MB（约 5.5 分钟）；`NO_LENGTH_DOWNLOAD_BUDGET_MS = 300_000`——chunked 响应没有尺寸可导出，平顶兜底，它是 cap 不是规则。2 MB → 81_920 ms（票面的「约 80 s」），8 MB → 327_680 ms（约 5.5 min）。不上配置键：这些数字描述程序自己的策略，不是 owner 的搭建，配置键会把决定挪进每份 env 并带出 Run 的配置快照。
+- **请求带 `AbortSignal`，两个阶段共用一个 `AbortController`**。等响应时先上「无长度平顶」的头预算；响应到达后读到 `Content-Length`，清掉头计时器、换成本次尝试的体预算——体读阶段才是慢滴熬不过去的地方，也正是客户端逐块空闲计时器抓不到的地方。`DownloadRequest` 因此多 `signal: AbortSignal`，`DownloadResponse` 因此暴露 `headers.get()`：仍是注入客户端的最小结构形状，`core/` 不 import 任何 HTTP 库。`armDeadline` 先清再设，`finally` 再清一次；一次 403 重试有自己的 controller 与计时器，旧的那只先清掉——一个下载结束后不留任何计时器。
+- **abort 就是失败，类别是 `timeout`**。客户端可能抛自己的 `AbortError`，也可能原样抛 `signal.reason`，所以判据是 `controller.signal.aborted` 而不是错误形状：`downloadFile` 在 catch 里把它翻译成 `DownloadTimeoutError`（带跑完的预算），`downloadOne` 用 `failureClassOf` 记成 `timeout`，`status` 缺省，报告的分组视图因此得到一个 `{ class: 'timeout', count }` 组。原子写从未被调用，所以没有文件拿走壁纸的名字。
+- **被否决的**：固定截止（评审最初的建议）——2 MB 在 7 KB/s 的慢链上是合法下载，固定截止会永远拒掉，预算必须由响应声明的长度导出；流式读 body / 用进度循环执行截止——载荷保持一个 buffer，截止用 abort；为截止、速率、重试次数加配置键；为失败类新增 defect 或报告顶层键（#178 已定）。这些在 `docs/notes/bounded-downloads.md` 与文末速查表里各有理由。
+- **记录**：`docs/notes/bounded-downloads.md` 的截止分支本来就写着这个决定，本票只把「`timeout` 与 `not-an-image` 尚未产出」那句改成现在时；`CONTEXT.md` 的 `Download`、`Download outcome` 与下载管线，架构树的 download 行，runbook 的 Download 读法、defect 读法与优化线索同步。不加 ADR：决定由设计笔记、词表与这条历史承载。
+
+**验证**：
+
+- 先红后绿（TDD）：只加测试、未改实现时跑 `tests/src/core/download/download.test.ts`，**8 failed | 14 passed**（22 条）。八条红的失败行：
+  - `downloadBudgetMs (#179) > gives a small response the one-minute floor`（`:147`，`TypeError: downloadBudgetMs is not a function`）；`derives the budget from the declared length between the corners`（`:154`）、`gives a large response the ten-minute ceiling`（`:161`）、`gives a response that declares no length the flat five-minute cap`（`:166`）同一条错误——预算函数还不存在。
+  - `the download deadline (#179) > sends an AbortSignal with the request`（`:233`，`AssertionError: expected undefined to be an instance of AbortSignal`——旧请求里没有 signal）。
+  - `the download deadline (#179) > fails a request that never answers with class timeout and leaves no file`（`:271`，diff `- "class": "timeout"` / `- "durationMs": 300000` 对 `+ "class": "network"` / `+ "durationMs": 0`——旧代码把停滞读成网络错误，且一秒都没等到）。
+  - `the download deadline (#179) > re-arms the body budget from the length the response declares`（`:316`，`TypeError: Cannot read properties of undefined (reading 'aborted')`）。
+  - `downloadBatch > finishes a batch in which one download never answers`（`:566`，`expected { class: 'network' } to match object { class: 'timeout' }`——批次确实到达了 outcomes，但停滞的下载被记成 network，Run 无从知道 CDN 在拖）。
+  - `leaves no timer armed once a download finishes` 在改动前就是绿的：旧代码根本没有计时器，这条守的是「新加的计时器不会悬挂」，不是新的失败路径，所以没有为它伪造红。
+- 实现后同一文件 **22/22 绿**，新增 9 条（4 条预算角落、4 条接线、1 条批次）。接线全部用 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `advanceTimersByTimeAsync`，没有一条测试等真实计时器；fake `Date` 让 `durationMs` 等于被推进的预算（300000 / 81920），而不是真实毫秒的 0。
+- 四件套：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 259 tests**（基线 27 / 250，新增 9 条）。
+- 既有断言未被削弱：`data-cycle-survival.test.ts` 的假响应补了 `headers: { get: () => null }`——响应类型真的变了（chunked 形状），不是放宽断言；403 重试、跳过、修复告警与 `network` / `http` 分类的既有断言原样通过。
+- 没有做的：没有真跑 60 s / 5 min 的停滞路径，也没有真跑 2 GB 级 Run；#180 的四类瞬时重试与 #181 的图像检查未实现，只在设计笔记与联合类型里先行落地。
+
+**教训**：
+
+- **注入的客户端最小形状也要跟着机制长大。** 读 `Content-Length` 只要求响应多一个 `headers.get`，abort 只要求请求多一个 `signal`；两个字段都比引入一个 HTTP 库便宜，也让「接线」能在没有 socket 的情况下被证明。
+- **截止要按阶段重设，而不是按下载设一次。** 头阶段还没有长度，只能用平顶；体阶段有了长度就必须换成本次大小的预算，否则「2 MB 的慢滴」会被 5 分钟平顶放行，而「8 MB 的正常慢链」又会被同一个平顶拒掉。
+- **计时器要清掉，而不是让它自己到点。** 成功、403 重试、抛错都会离开 `downloadFile`；`armDeadline` 先清再设、`finally` 再清，`vi.getTimerCount()` 因此能在成功路径上断言为 0——这是「不留悬挂计时器」唯一可观察的形态。
+- **失败类别的翻译由信号决定，不由错误消息决定。** 客户端可能抛 `AbortError`，也可能原样抛 `signal.reason`；`controller.signal.aborted` 是唯一可靠判据，`DownloadTimeoutError` 只是把判据的结果变成 `downloadOne` 能分类的东西。
+- **纯函数把「等五分钟」变成一次断言。** 预算的四个角落全是同步调用，接线用 fake timer 推进，整个文件 62 ms 跑完；一个只能在真实时间上证明的截止，迟早会变成 CI 里没人愿意跑的用例。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

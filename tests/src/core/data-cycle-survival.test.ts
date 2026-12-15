@@ -132,6 +132,9 @@ const SITE: DownloadSite = {
 const fetchImpl: DownloadFetch = async () => ({
   status: 200,
   ok: true,
+  // No declared length: the response is chunked, so the deadline would give it
+  // the flat cap. This Run downloads one small image well inside it.
+  headers: { get: () => null },
   arrayBuffer: async () => Uint8Array.from(Buffer.from('a-new-wallpaper')).buffer,
 })
 
