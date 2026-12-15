@@ -60,9 +60,9 @@ export function checkImageBytes(bytes: Uint8Array): ImageCheck {
     return { ok: false, reason: 'the head names no image format (JPEG, PNG, GIF or WebP)' }
   }
 
-  const end = endOf(bytes, format)
-  if (end === null) return { ok: true }
-  return { ok: false, reason: end }
+  const refusal = tailRefusalOf(bytes, format)
+  if (refusal === null) return { ok: true }
+  return { ok: false, reason: refusal }
 }
 
 /** The format the head names, or `null` when it names none of the four. */
@@ -86,7 +86,7 @@ function formatOf(bytes: Uint8Array): ImageFormat | null {
  * One message per rule, naming the marker and the window the operator can check
  * by hand.
  */
-function endOf(bytes: Uint8Array, format: ImageFormat): string | null {
+function tailRefusalOf(bytes: Uint8Array, format: ImageFormat): string | null {
   switch (format) {
     case 'jpeg':
       return indexOfBytes(bytes, JPEG_END, bytes.length - JPEG_TAIL_WINDOW) === -1

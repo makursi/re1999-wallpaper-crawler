@@ -4,10 +4,17 @@ import type { GalleryStats } from '../gallery/gallery-state.js'
 
 /**
  * The classes a failed download can report. Only `http` carries a status;
- * `network` covers a rejected request or a failed write, `timeout` the
- * deadline's abort, and `not-an-image` a body the write-time check refused.
+ * `network` covers a rejected request, `write` a commit whose write failed,
+ * `timeout` the deadline's abort, and `not-an-image` a body the write-time check
+ * refused.
  */
-export const DOWNLOAD_FAILURE_CLASSES = ['http', 'network', 'timeout', 'not-an-image'] as const
+export const DOWNLOAD_FAILURE_CLASSES = [
+  'http',
+  'network',
+  'timeout',
+  'not-an-image',
+  'write',
+] as const
 
 /** What kind of failure a download reported. */
 export type DownloadFailureClass = (typeof DOWNLOAD_FAILURE_CLASSES)[number]

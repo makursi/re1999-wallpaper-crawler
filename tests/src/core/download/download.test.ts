@@ -17,17 +17,17 @@
 // write is a plain injected function, so the failure path is a fake that throws
 // rather than a provoked disk failure.
 //
-// The deadline (#179) is proved the same way: its number is a pure function of
-// the declared length and is tested directly, and its wiring is proved by
+// The deadline (#179) is proved through the same seam: the budget's numbers are
+// direct cases in `download-budget.test.ts`, and the wiring is proved here by
 // aborting the signal the injected client received — under Vitest's fake timers
-// for `setTimeout` and the clock, so no test waits five minutes for a stall.
+// for `setTimeout` and the clock, so no test waits out a real minute. One
+// attempt spends one budget: the header wait is counted against it, and the body
+// timer receives only what remains.
 //
 // The image check (#181) is proved through the same exported seams: a 200 whose
 // bytes are not one of the four Wallpaper formats is refused with class
-// `not-an-image`, the injected write is never called, and the tolerance windows
-// are exercised at their exact edges — a JPEG whose end-of-image marker sits
-// 510 bytes from the end is accepted where 511 is refused, and likewise for the
-// PNG, GIF and WebP rules.
+// `not-an-image` and the injected write is never called; the tolerance windows
+// at their exact edges are also direct cases in `image-check.test.ts`.
 
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -38,18 +38,17 @@ import type { Logger } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ImageAsset } from '../../../../src/core/assets/image-asset.js'
+import {
+  downloadBudgetMs,
+  MIN_DOWNLOAD_BUDGET_MS,
+} from '../../../../src/core/download/download-budget.js'
 import type {
   DownloadFetch,
   DownloadMechanisms,
   DownloadSite,
   DownloadWrite,
 } from '../../../../src/core/download/download.js'
-import {
-  downloadBatch,
-  downloadBudgetMs,
-  downloadFile,
-  downloadOne,
-} from '../../../../src/core/download/download.js'
+import { downloadBatch, downloadFile, downloadOne } from '../../../../src/core/download/download.js'
 import { writeFileAtomically } from '../../../../src/infrastructure/storage/atomic-write.js'
 
 const CDN = 'https://gamecms-res.sl916.com/official_website_resource/50001/4/PICTURE'
@@ -214,33 +213,6 @@ function oneStalled(stalledEnding: string): DownloadFetch {
       : Promise.resolve(new Response(JPEG_BODY, { status: 200 }))
 }
 
-describe('downloadBudgetMs (#179)', () => {
-  it('gives a small response the one-minute floor', () => {
-    // 100 KB needs about 4 s at 25 KB/s: well inside the floor, because
-    // connection setup and a slow first byte are not a stalled download.
-    expect(downloadBudgetMs(100 * 1024)).toBe(60_000)
-    expect(downloadBudgetMs(0)).toBe(60_000)
-  })
-
-  it('derives the budget from the declared length between the corners', () => {
-    // The ticket's readings: a 2 MB Wallpaper gets about 80 s and an 8 MB one
-    // about 5.5 min, so a slow link is not refused as a broken one.
-    expect(downloadBudgetMs(2 * 1024 * 1024)).toBe(81_920)
-    expect(downloadBudgetMs(8 * 1024 * 1024)).toBe(327_680)
-  })
-
-  it('gives a large response the ten-minute ceiling', () => {
-    // 100 MB at 25 KB/s would need 68 min; the ceiling caps the worst case a
-    // download can cost.
-    expect(downloadBudgetMs(100 * 1024 * 1024)).toBe(600_000)
-  })
-
-  it('gives a response that declares no length the flat five-minute cap', () => {
-    // A chunked response has no size to derive a budget from.
-    expect(downloadBudgetMs(null)).toBe(300_000)
-  })
-})
-
 describe('downloadFile', () => {
   it('sends the UA and Referer and no Cookie header, and writes the bytes', async () => {
     const dest = path.join(scratch(), 'a.jpg')
@@ -354,8 +326,8 @@ describe('the download deadline (#179)', () => {
         mechanisms(async () => new Response(JPEG_BODY, { status: 200 })),
       )
 
-      // The header budget was replaced by the body budget, which was cleared
-      // when the write finished: nothing is left to fire after the download.
+      // The header timer was replaced by the body timer, which was cleared when
+      // the write finished: nothing is left to fire after the download.
       expect(vi.getTimerCount()).toBe(0)
       expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
     })
@@ -366,7 +338,7 @@ describe('the download deadline (#179)', () => {
       const dir = scratch()
       const signals: AbortSignal[] = []
       // The response never arrives: there is no declared length yet, so the
-      // header phase's flat five-minute cap is the deadline. The timeout is
+      // header phase is bounded by the one-minute floor. The timeout is
       // transient, so the attempt is retried once with its own budget.
       const fetchImpl: DownloadFetch = (_url, request) =>
         new Promise((_resolve, reject) => {
@@ -375,17 +347,22 @@ describe('the download deadline (#179)', () => {
         })
 
       const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
-      await vi.advanceTimersByTimeAsync(5 * 60_000)
-      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
+      // The first attempt aborted at the floor and the retry is already in
+      // flight on its own fresh one-minute budget.
+      expect(signals).toHaveLength(2)
+      expect(signals[0].aborted).toBe(true)
+      expect(signals[1].aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
       const outcome = await download
 
       expect(outcome).toMatchObject({
         kind: 'failed',
         filename: '1012.jpg',
         class: 'timeout',
-        // Two attempts, each with its own budget: the worst case for one
-        // download is two budgets when the failure is a timeout.
-        durationMs: 10 * 60_000,
+        // Two attempts, each with its own one-minute floor: the stalled header
+        // costs two budgets, not two flat caps.
+        durationMs: 2 * MIN_DOWNLOAD_BUDGET_MS,
         retried: true,
       })
       expect(outcome).toHaveProperty('status', undefined)
@@ -397,12 +374,13 @@ describe('the download deadline (#179)', () => {
     })
   })
 
-  it('re-arms the body budget from the length the response declares', async () => {
+  it('re-arms the body timer to what remains of the attempt’s budget', async () => {
     await underFakeClock(async () => {
       const dir = scratch()
       const declared = 2 * 1024 * 1024
       // 2 MB at the 25 KB/s floor is 81_920 ms — the ticket's "about 80 s".
-      const bodyBudget = 81_920
+      const attemptBudget = downloadBudgetMs(declared)
+      expect(attemptBudget).toBe(81_920)
       const signals: AbortSignal[] = []
       // The header arrives at once and the body never does — the exact shape
       // the client's per-chunk idle timers never catch.
@@ -423,14 +401,14 @@ describe('the download deadline (#179)', () => {
       }
 
       const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
-      // Let the response arrive: the flat header budget gave way to the body's,
-      // derived from `Content-Length`.
+      // Let the response arrive: the one-minute header timer gave way to the
+      // rest of the attempt's 81_920 ms budget, derived from `Content-Length`.
       await vi.advanceTimersByTimeAsync(0)
       expect(signals[0].aborted).toBe(false)
-      // The body budget runs out (the timeout is transient), and the one retry
-      // re-arms the same body budget for its own attempt.
-      await vi.advanceTimersByTimeAsync(bodyBudget)
-      await vi.advanceTimersByTimeAsync(bodyBudget)
+      // The budget runs out (the timeout is transient), and the one retry
+      // spends its own budget from its own start.
+      await vi.advanceTimersByTimeAsync(attemptBudget)
+      await vi.advanceTimersByTimeAsync(attemptBudget)
       const outcome = await download
 
       expect(signals).toHaveLength(2)
@@ -439,7 +417,64 @@ describe('the download deadline (#179)', () => {
         kind: 'failed',
         filename: '1012.jpg',
         class: 'timeout',
-        durationMs: 2 * bodyBudget,
+        durationMs: 2 * attemptBudget,
+        retried: true,
+      })
+      expect(fs.readdirSync(dir)).toEqual([])
+    })
+  })
+
+  it('counts the header wait against the same attempt budget', async () => {
+    await underFakeClock(async () => {
+      const dir = scratch()
+      const declared = 2 * 1024 * 1024
+      const attemptBudget = downloadBudgetMs(declared)
+      const headerWait = 30_000
+      const bodyRemaining = attemptBudget - headerWait
+      const signals: AbortSignal[] = []
+      // The header takes 30 s of the attempt's budget, then the body stalls.
+      // The body timer must get only the remaining 51.92 s, not a fresh budget.
+      const fetchImpl: DownloadFetch = (_url, request) => {
+        signals.push(request.signal)
+        return new Promise(resolve => {
+          setTimeout(
+            () =>
+              resolve({
+                status: 200,
+                ok: true,
+                headers: {
+                  get: (name: string) =>
+                    name.toLowerCase() === 'content-length' ? String(declared) : null,
+                },
+                arrayBuffer: () =>
+                  new Promise((_resolve, reject) => {
+                    request.signal.addEventListener('abort', () => reject(request.signal.reason))
+                  }),
+              }),
+            headerWait,
+          )
+        })
+      }
+
+      const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+      await vi.advanceTimersByTimeAsync(headerWait)
+      expect(signals).toHaveLength(1)
+      expect(signals[0].aborted).toBe(false)
+      // The first attempt aborts at exactly its one budget, not 30 s later.
+      await vi.advanceTimersByTimeAsync(bodyRemaining)
+      expect(signals[0].aborted).toBe(true)
+      // The retry starts its own attempt from zero and pays the same split.
+      await vi.advanceTimersByTimeAsync(headerWait)
+      await vi.advanceTimersByTimeAsync(bodyRemaining)
+      const outcome = await download
+
+      expect(signals).toHaveLength(2)
+      expect(signals.every(signal => signal.aborted)).toBe(true)
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        filename: '1012.jpg',
+        class: 'timeout',
+        durationMs: 2 * attemptBudget,
         retried: true,
       })
       expect(fs.readdirSync(dir)).toEqual([])
@@ -465,7 +500,7 @@ describe('the transient retry (#180)', () => {
       }
 
       const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
-      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
       const outcome = await download
 
       expect(calls).toBe(2)
@@ -474,7 +509,7 @@ describe('the transient retry (#180)', () => {
         filename: '1012.jpg',
         status: 200,
         retried: true,
-        durationMs: 5 * 60_000,
+        durationMs: MIN_DOWNLOAD_BUDGET_MS,
       })
       // The first attempt's deadline aborted its own request; the retry ran on
       // a fresh controller whose deadline never ran out.
@@ -575,7 +610,7 @@ describe('downloadOne', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('reports a failure that survived the 403 retry as retried', async () => {
+  it('reports a 403 that survived the Transient retry as retried', async () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(403, 403)
 
@@ -671,9 +706,9 @@ describe('downloadOne', () => {
     expect(fs.readdirSync(dir)).toEqual([])
   })
 
-  it('classifies a failed write as network and leaves no file under the final name', async () => {
+  it('classifies a failed write as write and leaves no file under the final name', async () => {
     const dir = scratch()
-    const { fetchImpl } = scripted(200)
+    const { fetchImpl, calls } = scripted(200)
     const writes: { file: string; payload: Buffer }[] = []
     const writeFile: DownloadWrite = (file, payload) => {
       writes.push({ file, payload: Buffer.from(payload) })
@@ -687,10 +722,13 @@ describe('downloadOne', () => {
     expect(writes).toHaveLength(1)
     expect(writes[0].file).toBe(path.join(dir, '1012.jpg'))
     expect(writes[0].payload.equals(JPEG_BODY)).toBe(true)
+    // The bytes were in hand and the commit failed: a second request could not
+    // help, so the failure is final after one attempt.
+    expect(calls).toHaveLength(1)
     expect(outcome).toMatchObject({
       kind: 'failed',
       filename: '1012.jpg',
-      class: 'network',
+      class: 'write',
       reason: expect.stringContaining('ENOSPC'),
     })
     expect(fs.readdirSync(dir)).toEqual([])
@@ -987,8 +1025,8 @@ describe('downloadBatch', () => {
         fetchImpl: oneStalled('1012.jpg'),
         writeFile: writeFileAtomically,
       })
-      await vi.advanceTimersByTimeAsync(5 * 60_000)
-      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
+      await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
       const results = await outcomes
 
       // The batch no longer waits on the stalled response for ever: it reaches

@@ -223,6 +223,30 @@ describe('parseRunReport', () => {
     expect(parsed?.download.failureGroups).toEqual([{ class: 'network', count: 1 }])
   })
 
+  it('reads the class a failed write carries', () => {
+    const failure: DownloadFailure = {
+      url: 'https://cdn/1012.jpg',
+      class: 'write',
+      reason: 'Error: ENOSPC: no space left on device',
+      retried: false,
+    }
+    const record = report({
+      download: {
+        ...report().download,
+        failed: 1,
+        failureGroups: [{ class: 'write', count: 1 }],
+        failures: [failure],
+      },
+      failures: [failure],
+    })
+
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.failures).toEqual([failure])
+    expect(parsed?.download.failureGroups).toEqual([{ class: 'write', count: 1 }])
+  })
+
   it('keeps reading a log written before the failure class existed', () => {
     const failures: ParsedFailure[] = [
       {
