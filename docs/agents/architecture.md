@@ -40,10 +40,10 @@ src/                             — the program's source root (a layout, not a 
 │   │   ├── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired; one attempt spends one budget from download-budget.ts — the header phase is bounded by the 60 s floor and the body timer gets the remainder of downloadBudgetMs(declaredLength) counted from the attempt's start, both sharing one abort controller; one classifier decides every failure's class, status and retryability for both the retry rule and the failed outcome; a transient failure — a 403, a 5xx, a rejected request or a timeout — gets one more attempt immediately (at most two attempts per download, only the 403 branch escalating the browser headers, every other class resending the first attempt's), while a permanent failure (any other 4xx, a failed write, a body that is not an image) fails once; the body is checked by image-check before the write and a refusal never calls it; a failed outcome carries its class — `timeout` when the deadline aborted it, `http` for a status, `not-an-image` when the bytes failed the check, `network` for a rejected request, `write` for a failed write — and the batch logs it — no session (unit-tested)
 │   │   └── image-check.ts       — the write-time image check: a head table (JPEG `FF D8 FF`, PNG, GIF, WebP) and the tail rules with their tolerance windows (JPEG's end-of-image within the last 512 bytes, PNG's IEND within 64, GIF's 0x3B within 64, WebP's RIFF length equal to the actual length minus eight), on bytes already in memory; no image library, no second runtime; unit-tested
 │   ├── gallery/
-│   │   └── gallery-state.ts     — the cross-run id and file-name history, the owner's asserted names, the five-bucket Mirror ledger (listed present/missing, retired present/absent, unknown) and the ever-listed count, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
+│   │   └── gallery-state.ts     — the cross-run id and file-name history, the owner's asserted names, the five-bucket Mirror ledger (listed present/missing, retired present/absent, unknown), its ever-listed count and the unknown-file subtraction the Run warning and the verdict share, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
 │   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport, the failed outcome's class, the failure groups that group by status when there is one and by class when there is not, and the archive counts the report carries (unit-tested)
-│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict with clean-when-every-extra-is-retired, the unknown bucket derived as extraOnDisk minus retiredOnDisk, reading the current and pre-#161 report shapes with the pre-#186 archive keys optional too, the failure class optional so a pre-#178 log still reads (unit-tested)
+│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict with clean-when-every-extra-is-retired and the unknown bucket read from the gallery rule's subtraction, reading the current and pre-#161 report shapes with the pre-#186 archive keys optional too, the failure class optional so a pre-#178 log still reads (unit-tested)
 │   └── source/
 │       └── re1999/
 │           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError; the HTTP client is injected (unit-tested)
@@ -177,11 +177,15 @@ missing; the Gallery state's `names` history (which grows by union and is never
 pruned) and the owner's `asserted` names (which every Run preserves unchanged)
 decide which unlisted file is a retired entry; a complete file no list has
 named and the owner has not asserted is unknown.
-`src/core/gallery/gallery-state.ts` computes the five buckets in one place, and
-the report carries `gallery.everListed`, `gallery.mirror.retiredOnDisk` and
-`gallery.mirror.retiredMissingFromDisk` beside the unchanged `missingFromDisk`,
-`extraOnDisk` and `defects.mirrorGap` (#186, #188). Nothing is moved, renamed
-or deleted for a classification.
+`src/core/gallery/gallery-state.ts` computes the five buckets and their
+ever-listed count in one place, and its `unknownOnDiskOf` is the one
+`extraOnDisk` minus `retiredOnDisk` subtraction the Run's warning and the
+verdict read. The report carries `gallery.everListed`,
+`gallery.mirror.retiredOnDisk` and `gallery.mirror.retiredMissingFromDisk`
+beside the unchanged `missingFromDisk`, `extraOnDisk` and `defects.mirrorGap`
+(#186, #188); the Mirror gap is `missingFromDisk` and `extraOnDisk`, and the
+two retired groups are archive readings in the same `gallery.mirror` block,
+not gap members. Nothing is moved, renamed or deleted for a classification.
 
 A Run also claims its resolved data directory for its lifetime
 (`src/infrastructure/storage/run-claim.ts`): one OS-held name, a Windows named

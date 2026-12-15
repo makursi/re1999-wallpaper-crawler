@@ -82,10 +82,9 @@ today's list.
   `retiredOnDisk`, so "what is this file?" is one subtraction rather than a
   new reading to audit. `defects.mirrorGap` stays `{missing, extra}` and no
   defect class is added. `everListed` is `null` when the Gallery list was
-  unavailable, because "not checked" is never zero; the reader ties that
-  `null` to the Mirror gap's and accepts a log written before the keys
-  (absent means not recorded), so an old log still produces the verdict it
-  always produced.
+  unavailable, because "not checked" is never zero; each of the three keys is
+  optional on its own to the reader, and a log written before them (absent
+  means not recorded) still produces the verdict it always produced.
 - **The verdict starts distinguishing retired art from unknown files.** A Run
   is `defect` when the list names a Wallpaper the disk lacks (unchanged), and
   `clean` when every file in `extraOnDisk` is also in `retiredOnDisk`: retired

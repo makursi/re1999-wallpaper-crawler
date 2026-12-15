@@ -36,6 +36,7 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { ParsedRunReport } from '../../../../src/core/report/run-log.js'
 import { parseRunReport } from '../../../../src/core/report/run-log.js'
 import { newestRunLogPath } from '../../../../src/core/run-log-file.js'
 import { wallpaperNameOf } from '../../../../src/core/wallpaper-url.js'
@@ -351,7 +352,13 @@ async function runCommand(
 }
 
 /** A temporary installation: an empty application root and a data root of its own. */
-function installation(prefix: string): { appRoot: string; dataRoot: string; install: string } {
+interface Installation {
+  appRoot: string
+  dataRoot: string
+  install: string
+}
+
+function installation(prefix: string): Installation {
   const install = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   roots.push(install)
   // An empty application root, so there is no `.env` to read.
@@ -372,6 +379,48 @@ function runEnvironment(
     BASE_ORIGIN: origin,
     LOG_LEVEL: 'info',
   })
+}
+
+/**
+ * Run the command once against the stub and read the report its Run log carries:
+ * the steps every archive case shares. Each case still seeds its own Mirror and
+ * state before calling this and asserts the report it gets back.
+ */
+async function runAndReadReport(
+  target: Installation,
+  stub: Stub,
+): Promise<{ report: ParsedRunReport; logFile: string }> {
+  const outcome = await runCommand(
+    ['run'],
+    runEnvironment(target, stub.origin),
+    path.join(target.install, 'child-output.log'),
+  )
+  if (outcome.code !== 0) {
+    throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+  }
+  const logFile = newestRunLogPath(path.join(target.dataRoot, 'logs'))
+  if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+  const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+  if (report === null) {
+    throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+  }
+  return { report, logFile }
+}
+
+/**
+ * Ask the check subcommand for the Run's verdict, require exit 0, and return
+ * what it printed. The archive cases assert the verdict and ledger lines from it.
+ */
+async function checkRun(target: Installation, stub: Stub): Promise<string> {
+  const check = await runCommand(
+    ['check'],
+    runEnvironment(target, stub.origin),
+    path.join(target.install, 'check-output.log'),
+  )
+  if (check.code !== 0) {
+    throw new Error(`the check subcommand exited ${check.code}, not 0\n${check.output}`)
+  }
+  return check.output
 }
 
 /** Whether a parsed value is a JSON object rather than a primitive or an array. */
@@ -794,26 +843,7 @@ describe('the Mirror as an archive (#186)', () => {
     // retired name is known only from the state's name history, and the
     // stranger has never been listed at all.
     const stub = await startStub()
-    const outcome = await runCommand(
-      ['run'],
-      childEnvironment({
-        RE1999_APP_ROOT: appRoot,
-        RE1999_DATA_ROOT: dataRoot,
-        BASE_ORIGIN: stub.origin,
-        LOG_LEVEL: 'info',
-      }),
-      path.join(install, 'child-output.log'),
-    )
-    if (outcome.code !== 0) {
-      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
-    }
-
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
-    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
-    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
-    if (report === null) {
-      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
-    }
+    const { report, logFile } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
 
     expect(report.gallery.everListed).toBe(3)
     expect(report.gallery.mirror).toEqual({
@@ -834,6 +864,11 @@ describe('the Mirror as an archive (#186)', () => {
         name => !report.gallery.mirror?.retiredOnDisk?.files.includes(name),
       ),
     ).toEqual([unknownName])
+    // The Run's own defect warning interprets the report the same way: it names
+    // only the unknown file, never the retired art beside it.
+    const warnings = readJsonLines(logFile).filter(record => record.defect === 'mirrorGap')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ extra: 1, files: [unknownName] })
 
     // The state carried both old and new names forward, and nothing was moved
     // or deleted from the Mirror by the classification.
@@ -847,24 +882,12 @@ describe('the Mirror as an archive (#186)', () => {
 
     // The check names the file it cannot account for: `extra` alone would let a
     // retired entry and a stranger read the same way (#187).
-    const check = await runCommand(
-      ['check'],
-      childEnvironment({
-        RE1999_APP_ROOT: appRoot,
-        RE1999_DATA_ROOT: dataRoot,
-        BASE_ORIGIN: stub.origin,
-        LOG_LEVEL: 'info',
-      }),
-      path.join(install, 'check-output.log'),
-    )
-    if (check.code !== 0) {
-      throw new Error(`the check subcommand exited ${check.code}, not 0\n${check.output}`)
-    }
-    expect(check.output).toContain('Verdict : explained')
-    expect(check.output).toContain(
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : explained')
+    expect(checkOutput).toContain(
       'Mirror : missing 0, extra 2, retired 1, unknown 1, retired missing 0',
     )
-    expect(check.output).toContain(`mirrorGap: unknown 1: ${unknownName}`)
+    expect(checkOutput).toContain(`mirrorGap: unknown 1: ${unknownName}`)
   }, 120_000)
 })
 
@@ -892,23 +915,7 @@ describe('the verdict reads retired art as clean (#187)', () => {
     )
 
     const stub = await startStub()
-    const env = childEnvironment({
-      RE1999_APP_ROOT: appRoot,
-      RE1999_DATA_ROOT: dataRoot,
-      BASE_ORIGIN: stub.origin,
-      LOG_LEVEL: 'info',
-    })
-    const outcome = await runCommand(['run'], env, path.join(install, 'child-output.log'))
-    if (outcome.code !== 0) {
-      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
-    }
-
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
-    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
-    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
-    if (report === null) {
-      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
-    }
+    const { report, logFile } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
 
     expect(report.gallery.everListed).toBe(3)
     expect(report.gallery.mirror).toEqual({
@@ -918,26 +925,17 @@ describe('the verdict reads retired art as clean (#187)', () => {
       retiredMissingFromDisk: { count: 0, files: [] },
     })
     expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 1 })
+    // A retired-only Run does not warn about a Mirror gap: since #187 its
+    // extras are clean.
+    expect(readJsonLines(logFile).filter(record => record.defect === 'mirrorGap')).toEqual([])
 
-    const check = await runCommand(
-      ['check'],
-      childEnvironment({
-        RE1999_APP_ROOT: appRoot,
-        RE1999_DATA_ROOT: dataRoot,
-        BASE_ORIGIN: stub.origin,
-        LOG_LEVEL: 'info',
-      }),
-      path.join(install, 'check-output.log'),
-    )
-    if (check.code !== 0) {
-      throw new Error(`the check subcommand exited ${check.code}, not 0\n${check.output}`)
-    }
-    expect(check.output).toContain('Verdict : clean')
-    expect(check.output).toContain('everListed 3')
-    expect(check.output).toContain(
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : clean')
+    expect(checkOutput).toContain('everListed 3')
+    expect(checkOutput).toContain(
       'Mirror : missing 0, extra 1, retired 1, unknown 0, retired missing 0',
     )
-    expect(check.output).not.toContain('mirrorGap:')
+    expect(checkOutput).not.toContain('mirrorGap:')
   }, 180_000)
 })
 
@@ -973,26 +971,7 @@ describe('the Mirror as an archive: the owner assertion (#188)', () => {
     )
 
     const stub = await startStub()
-    const outcome = await runCommand(
-      ['run'],
-      childEnvironment({
-        RE1999_APP_ROOT: appRoot,
-        RE1999_DATA_ROOT: dataRoot,
-        BASE_ORIGIN: stub.origin,
-        LOG_LEVEL: 'info',
-      }),
-      path.join(install, 'child-output.log'),
-    )
-    if (outcome.code !== 0) {
-      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
-    }
-
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
-    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
-    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
-    if (report === null) {
-      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
-    }
+    const { report } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
 
     // The stub list names only the two Wallpapers; assertions supply the three
     // names the history never saw, so they count as ever listed and retire.
@@ -1016,6 +995,14 @@ describe('the Mirror as an archive: the owner assertion (#188)', () => {
     for (const name of assertedNames) {
       expect(fs.readFileSync(path.join(imagesDir, name))).toEqual(JPEG_ONE_PIXEL)
     }
+    // The assertion reaches the verdict too: every extra is retired art, so
+    // the check reads the Run clean.
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : clean')
+    expect(checkOutput).toContain('everListed 5')
+    expect(checkOutput).toContain(
+      'Mirror : missing 0, extra 3, retired 3, unknown 0, retired missing 0',
+    )
   }, 120_000)
 })
 

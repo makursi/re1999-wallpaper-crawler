@@ -32,14 +32,15 @@
 // `extraOnDisk` is also in `retiredOnDisk` — retired art on disk is the archive
 // working, not a gap. It stays `explained` when the subtraction leaves an
 // unknown file, the one extra that asks for a human. The unknown bucket is
-// derived here, never stored in the report: `extraOnDisk` minus
-// `retiredOnDisk`. An old log records no retired bucket, so every extra it
-// carries is unknown and it cannot be clean; its verdict is the one it always
-// had.
+// derived, never stored in the report: `extraOnDisk` minus `retiredOnDisk`
+// (`unknownOnDiskOf` in the gallery rule). An old log records no retired
+// bucket, so every extra it carries is unknown and it cannot be clean; its
+// verdict is the one it always had.
 
 import { z } from 'zod'
 
-import type { GalleryState, GalleryStats, MirrorGap } from '../gallery/gallery-state.js'
+import type { FileGroup, GalleryState, GalleryStats } from '../gallery/gallery-state.js'
+import { unknownOnDiskOf } from '../gallery/gallery-state.js'
 import { DOWNLOAD_FAILURE_CLASSES } from './report.js'
 import type {
   DiscoveryStats,
@@ -87,8 +88,8 @@ export type ParsedMirrorStats = Omit<
   NonNullable<GalleryStats['mirror']>,
   'retiredOnDisk' | 'retiredMissingFromDisk'
 > & {
-  retiredOnDisk?: MirrorGap
-  retiredMissingFromDisk?: MirrorGap
+  retiredOnDisk?: FileGroup
+  retiredMissingFromDisk?: FileGroup
 }
 
 /** The report's Gallery block as a log may carry it, with the archive keys optional. */
@@ -173,7 +174,7 @@ export type FileProbe = (filename: string) => boolean
 // truncated or foreign record, not an adversary. The retired keys are optional
 // because both shapes must read: a log written before #161 carries them, a
 // report written after it does not.
-const gapSchema = z.object({ count: z.number().int(), files: z.array(z.string()) })
+const fileGroupSchema = z.object({ count: z.number().int(), files: z.array(z.string()) })
 
 const discoverySchema = z.object({
   converged: z.boolean(),
@@ -230,10 +231,10 @@ const galleryStatsSchema = z.object({
   everListed: z.number().int().nullable().optional(),
   mirror: z
     .object({
-      missingFromDisk: gapSchema,
-      extraOnDisk: gapSchema,
-      retiredOnDisk: gapSchema.optional(),
-      retiredMissingFromDisk: gapSchema.optional(),
+      missingFromDisk: fileGroupSchema,
+      extraOnDisk: fileGroupSchema,
+      retiredOnDisk: fileGroupSchema.optional(),
+      retiredMissingFromDisk: fileGroupSchema.optional(),
     })
     .nullable(),
 })
@@ -277,27 +278,13 @@ const reportSchema: z.ZodType<ParsedRunReport> = z
     // list fetch in `main.ts`, which `unavailableGalleryStats` in
     // `gallery-state.ts` encodes. A record where only one is `null` is not one
     // this repo wrote, and accepting it would open the door to a half-checked
-    // Run reading clean. The archive keys are optional, but when a record
-    // carries one it must agree about being checked: `everListed` is `null`
-    // exactly when the Mirror was not checked, and the two retired buckets are
-    // recorded together (#186).
-    ({ gallery, defects }) => {
-      const checked = gallery.mirror !== null
-      const retiredRecorded =
-        gallery.mirror === null ||
-        (gallery.mirror.retiredOnDisk === undefined) ===
-          (gallery.mirror.retiredMissingFromDisk === undefined)
-      return (
-        checked === (defects.mirrorGap !== null) &&
-        checked === (defects.siteAssetFalsePositive !== null) &&
-        (gallery.everListed === undefined || checked === (gallery.everListed !== null)) &&
-        retiredRecorded
-      )
-    },
-    {
-      error:
-        'the Mirror gap, the Site asset check and the gallery counts disagree about being checked',
-    },
+    // Run reading clean. The archive keys are optional and independent: each
+    // may be absent or stand alone, so the reader does not tie them to this
+    // invariant (#186).
+    ({ gallery, defects }) =>
+      (gallery.mirror === null) === (defects.mirrorGap === null) &&
+      (gallery.mirror === null) === (defects.siteAssetFalsePositive === null),
+    { error: 'the Mirror gap and the Site asset check disagree about being checked' },
   )
 
 /** The log lines that mention a `run_report`, which the read and the check both start from. */
@@ -423,18 +410,6 @@ function leakedUrlsOf(defects: RunDefects): readonly string[] {
 function leakAccountedFor(defects: RunDefects, siteAssetUrls: readonly string[]): boolean {
   const leaked = leakedUrlsOf(defects)
   return leaked.length > 0 && leaked.every(url => siteAssetUrls.includes(url))
-}
-
-/**
- * The unknown files the Mirror holds: `extraOnDisk` minus `retiredOnDisk`
- * (#187). Derived, never stored — the subtraction is the reading. An old log
- * records no retired bucket, so every extra it carries is unknown: it cannot
- * satisfy the clean condition and keeps the verdict it had.
- */
-function unknownOnDiskOf(mirror: ParsedMirrorStats | null): string[] {
-  if (mirror === null) return []
-  const retired = new Set(mirror.retiredOnDisk?.files ?? [])
-  return mirror.extraOnDisk.files.filter(file => !retired.has(file)).toSorted()
 }
 
 /**

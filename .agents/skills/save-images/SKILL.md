@@ -179,13 +179,14 @@ Judge the report block by block:
     listed missing + retired present + retired absent; today's list = listed
     present + listed missing; disk files = listed present + retired present +
     unknown; extra on disk = retired present + unknown.
-  - `gallery.mirror` — today's list against `data/images/`: `missingFromDisk`
-    (`count`/`files`: Wallpapers the list names that we do not have),
-    `extraOnDisk` (`count`/`files`: complete files today's list does not
-    name), and the archive's split: `retiredOnDisk` (`count`/`files`: files
-    named by an earlier list or asserted by the owner — official art the site
-    has delisted) and `retiredMissingFromDisk` (`count`/`files`: retired
-    entries no longer on disk). `retiredOnDisk` is a subset of `extraOnDisk`;
+  - `gallery.mirror` — today's list against `data/images/`. `missingFromDisk`
+    (`count`/`files`: Wallpapers the list names that we do not have) and
+    `extraOnDisk` (`count`/`files`: complete files today's list does not name)
+    are the Mirror gap. The same block carries the archive's retired readings,
+    not gap members: `retiredOnDisk` (`count`/`files`: files named by an
+    earlier list or asserted by the owner — official art the site has
+    delisted) and `retiredMissingFromDisk` (`count`/`files`: retired entries
+    no longer on disk). `retiredOnDisk` is a subset of `extraOnDisk`;
     the unknown files are `extraOnDisk` minus `retiredOnDisk`, so subtract
     rather than guess — there is deliberately no `unknown` key. `null` means it
     could not be checked. The check command does the subtraction for you: its

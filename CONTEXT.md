@@ -110,14 +110,14 @@ _Avoid_: library, collection, dataset, snapshot
 **Mirror gap (镜像缺口)**:
 A difference between today's Gallery list and the Mirror: `missingFromDisk`
 (entries the list names with no complete file — a 0-byte file counts as
-missing), `extraOnDisk` (complete local files today's list does not name), and
-the archive's retired readings: `retiredOnDisk` (a retired entry — named by an
-earlier list or asserted by the owner — still on disk, a subset of
-`extraOnDisk`) and `retiredMissingFromDisk` (a retired entry no longer on
-disk). `extraOnDisk` is the sum of `retiredOnDisk` and the unknown
-files; an unknown file is the only extra that deserves a look. A 0-byte file
-the list does not name is not extra: it is not a Wallpaper (#172). A retired
-entry present on disk is not a gap in the archive (ADR 0027).
+missing) and `extraOnDisk` (complete local files today's list does not name).
+`extraOnDisk` is the sum of `retiredOnDisk` and the unknown files; an unknown
+file is the only extra that deserves a look. The same `gallery.mirror` block
+carries the archive's retired readings: `retiredOnDisk` (a retired entry still
+on disk, a subset of `extraOnDisk`) and `retiredMissingFromDisk` (a retired
+entry no longer on disk). They are archive readings, not gap members. A 0-byte
+file the list does not name is not extra: it is not a Wallpaper (#172). A
+retired entry present on disk is not a gap in the archive (ADR 0027).
 _Avoid_: diff, drift
 
 **Retired entry (退役条目)**:
@@ -127,8 +127,9 @@ file name comes from the Gallery state's `names` or `asserted`, never from the
 file name's shape. On disk it is counted in `retiredOnDisk` (part of
 `extraOnDisk`); missing from disk it is counted in `retiredMissingFromDisk`,
 because an official Wallpaper that was kept and is now gone is an event to
-report. Retirement is not a defect and nothing is moved or deleted for it
-(ADR 0027).
+report. Both are archive readings in the `gallery.mirror` block, not parts of
+the Mirror gap. Retirement is not a defect and nothing is moved or deleted for
+it (ADR 0027).
 _Avoid_: delisted extra, removed file (it is still official art)
 
 **Unknown file**:
@@ -278,15 +279,16 @@ _Avoid_: bug, error, failure (as a blanket term)
 
 **Run report**:
 The single structured log record (`type: run_report`) that aggregates one
-Run's stability signals, its Gallery numbers and Mirror gap, the Site asset
-check, Discovery's counters, and detected defects, so an Agent can assess the
-run without re-parsing the whole log. Its shape is the reader's contract: #76
+Run's stability signals, its Gallery numbers, the Mirror gap and the archive's
+retired readings, the Site asset check, Discovery's counters, and detected
+defects, so an Agent can assess the run without re-parsing the whole log. Its
+shape is the reader's contract: #76
 re-pointed fields without dropping any, and #161 stopped writing the keys that
 could not vary — a log written before it still reads (ADR 0018, ADR 0026).
 The archive keys `gallery.everListed`, `gallery.mirror.retiredOnDisk` and
 `gallery.mirror.retiredMissingFromDisk` joined in #186, each optional to the
-reader; `missingFromDisk`, `extraOnDisk` and `defects.mirrorGap` keep their
-definitions (ADR 0027).
+reader on its own; `missingFromDisk`, `extraOnDisk` and `defects.mirrorGap`
+keep their definitions (ADR 0027).
 _Avoid_: summary, dashboard, report file
 
 **run_meta**:
@@ -309,8 +311,9 @@ _Avoid_: storage, workspace, user folder
 
 **Complete file**:
 The state a Wallpaper file is in when its final name exists and it is non-empty.
-That is the one meaning of presence (#172): the content-hash skip, the Mirror gap
-and the check command's file probe all demand it, so a 0-byte file is absent.
+That is the one meaning of presence (#172): the content-hash skip, the Mirror
+readings and the check command's file probe all demand it, so a 0-byte file is
+absent.
 Since #181 a new download is checked before it is committed — the bytes must be
 a complete image — but a file already on disk is not re-read: a non-empty
 truncated file an older version wrote is still "complete" to this program.
@@ -345,8 +348,8 @@ list carries the whole inventory, so a Run's URL set is complete by construction
    deduplicated asset set (each with the Gallery's id, URL and file name), the
    report's `discovery` block, and the Site asset check.
 3. A list failure is reported, never papered over: `gallerySourceUnavailable`,
-   `emptyResult`, no downloads, and a Mirror gap and Site asset check that read
-   "not checked" rather than clean.
+   `emptyResult`, no downloads, and Mirror readings and a Site asset check that
+   read "not checked" rather than clean.
 
 ### Download pipeline
 
@@ -376,8 +379,9 @@ list carries the whole inventory, so a Run's URL set is complete by construction
   written before that. `siteAssetFalsePositive` stays `{count: 0, urls: []}`
   whenever the list was read — not `null`, which means "the list was
   unavailable" and is tied to the Mirror gap by the run-log reader (ADR 0018,
-  ADR 0026). #186's archive keys are optional in the same reader; `everListed`
-  is `null` when the list was unavailable (never zero). Since #187 the verdict
+  ADR 0026). #186's three archive keys are each optional on their own in the
+  same reader; `everListed` is `null` when the list was unavailable (never
+  zero), and neither retired group requires the other. Since #187 the verdict
   subtracts `retiredOnDisk` from `extraOnDisk`: a Run whose extras are all
   retired is `clean`, the unknown remainder keeps it `explained`, and a log
   written before the retired bucket cannot be clean while it has extras.

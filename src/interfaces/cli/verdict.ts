@@ -44,9 +44,9 @@ function recordedCount(value: number | null | undefined): string {
   return value === null ? 'unknown' : String(value)
 }
 
-/** A Mirror bucket an old log may not carry; absent is "not recorded", not zero. */
-function recordedGap(gap: { count: number } | undefined): string {
-  return gap === undefined ? 'not recorded' : String(gap.count)
+/** A Mirror group an old log may not carry; absent is "not recorded", not zero. */
+function recordedGroup(group: { count: number } | undefined): string {
+  return group === undefined ? 'not recorded' : String(group.count)
 }
 
 function describeLog(reading: LogReading): string {
@@ -116,9 +116,9 @@ export function printVerdict({
         ? 'not checked (the Gallery list was unavailable)'
         : `missing ${g.mirror.missingFromDisk.count}, extra ${
             g.mirror.extraOnDisk.count
-          }, retired ${recordedGap(g.mirror.retiredOnDisk)}, unknown ${
+          }, retired ${recordedGroup(g.mirror.retiredOnDisk)}, unknown ${
             verdict.unknownOnDisk.length
-          }, retired missing ${recordedGap(g.mirror.retiredMissingFromDisk)}`
+          }, retired missing ${recordedGroup(g.mirror.retiredMissingFromDisk)}`
     }`,
   )
   line(

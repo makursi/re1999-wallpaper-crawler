@@ -233,7 +233,15 @@ describe('mergeGalleryStats', () => {
     // The history is a record, not a cache: the union keeps every name it has
     // ever seen, deduplicated and sorted, and never prunes a retired one.
     expect(state.names).toEqual(['1001.jpg', '1002.jpg', '1003.jpg', '1004.jpg'])
-    expect(stats.everListed).toBe(4)
+    // The report's ever-listed count is the four ledger buckets' sum; it is
+    // not rebuilt from a second union in the merge.
+    const buckets = classifyMirror(list, previous.names, diskFiles, previous.asserted)
+    expect(stats.everListed).toBe(
+      buckets.listedPresent.length +
+        buckets.listedMissing.length +
+        buckets.retiredPresent.length +
+        buckets.retiredAbsent.length,
+    )
     // missingFromDisk and extraOnDisk keep their definitions; the retired
     // buckets split extraOnDisk into retired art and what remains unknown.
     expect(stats.mirror).toEqual({
@@ -315,6 +323,7 @@ describe('classifyMirror', () => {
       retiredPresent: ['1001.jpg'],
       retiredAbsent: ['1002.jpg'],
       unknown: ['stray.jpg'],
+      everListed: 4,
     })
 
     // The ledger's four identities, proved rather than asserted:
@@ -323,13 +332,14 @@ describe('classifyMirror', () => {
     //   disk files   = listed present + retired present + unknown
     //   extra on disk = retired present + unknown
     const everListed = new Set([...history, '1003.jpg', '1004.jpg'])
-    expect(buckets.listedPresent.length + buckets.listedMissing.length).toBe(list.entries.length)
-    expect(
+    const fourBuckets =
       buckets.listedPresent.length +
-        buckets.listedMissing.length +
-        buckets.retiredPresent.length +
-        buckets.retiredAbsent.length,
-    ).toBe(everListed.size)
+      buckets.listedMissing.length +
+      buckets.retiredPresent.length +
+      buckets.retiredAbsent.length
+    expect(buckets.listedPresent.length + buckets.listedMissing.length).toBe(list.entries.length)
+    expect(fourBuckets).toBe(everListed.size)
+    expect(buckets.everListed).toBe(fourBuckets)
     expect(
       buckets.listedPresent.length + buckets.retiredPresent.length + buckets.unknown.length,
     ).toBe(3)
@@ -359,15 +369,17 @@ describe('classifyMirror', () => {
       retiredPresent: ['1001.jpg'],
       retiredAbsent: ['1002.jpg'],
       unknown: ['stray.jpg'],
+      everListed: 4,
     })
     const everListed = new Set([...history, ...asserted, '1003.jpg', '1004.jpg'])
     expect(everListed.size).toBe(4)
-    expect(
+    const fourBuckets =
       buckets.listedPresent.length +
-        buckets.listedMissing.length +
-        buckets.retiredPresent.length +
-        buckets.retiredAbsent.length,
-    ).toBe(everListed.size)
+      buckets.listedMissing.length +
+      buckets.retiredPresent.length +
+      buckets.retiredAbsent.length
+    expect(fourBuckets).toBe(everListed.size)
+    expect(buckets.everListed).toBe(fourBuckets)
     expect(buckets.unknown).toEqual(['stray.jpg'])
   })
 })

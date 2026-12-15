@@ -294,6 +294,54 @@ describe('parseRunReport', () => {
     expect(verdict.unknownOnDisk).toEqual(['retired.jpg', 'stray.jpg'])
   })
 
+  it('reads an ever-listed count on its own, even when it is null', () => {
+    const base = report()
+    if (base.gallery.mirror === null) throw new Error('the report helper must carry a Mirror check')
+    const record = {
+      ...base,
+      gallery: {
+        ...base.gallery,
+        everListed: null,
+        mirror: {
+          missingFromDisk: base.gallery.mirror.missingFromDisk,
+          extraOnDisk: base.gallery.mirror.extraOnDisk,
+        },
+      },
+    }
+    const parsed = parseRunReport([metaLine(RUN_ID), JSON.stringify(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.gallery.everListed).toBeNull()
+    expect(parsed?.gallery.mirror).not.toHaveProperty('retiredOnDisk')
+  })
+
+  it('reads a retired bucket recorded on its own', () => {
+    const base = report()
+    if (base.gallery.mirror === null) throw new Error('the report helper must carry a Mirror check')
+    const record = {
+      ...base,
+      gallery: {
+        officialTotal: base.gallery.officialTotal,
+        newSinceLastRun: base.gallery.newSinceLastRun,
+        newFiles: base.gallery.newFiles,
+        firstRun: base.gallery.firstRun,
+        mirror: {
+          missingFromDisk: base.gallery.mirror.missingFromDisk,
+          extraOnDisk: base.gallery.mirror.extraOnDisk,
+          retiredOnDisk: { count: 1, files: ['978_retired.jpg'] },
+        },
+      },
+    }
+    const parsed = parseRunReport([metaLine(RUN_ID), JSON.stringify(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.gallery.mirror?.retiredOnDisk).toEqual({
+      count: 1,
+      files: ['978_retired.jpg'],
+    })
+    expect(parsed?.gallery.mirror).not.toHaveProperty('retiredMissingFromDisk')
+  })
+
   it('reads a failure that carries its class and a group grouped by that class', () => {
     const failure: DownloadFailure = {
       url: 'https://cdn/1012.jpg',
@@ -708,31 +756,6 @@ describe('assessRun', () => {
     // One of the pair `null` and the other not is a record this repo never
     // writes; accepting it could let a half-checked Run read clean.
     expect(parseRunReport(reportLine(report({ defects: defects({ mirrorGap: null }) })))).toBeNull()
-  })
-
-  it('refuses a report whose ever-listed count or retired buckets disagree about being checked', () => {
-    const checked = report()
-    const checkedMirror = checked.gallery.mirror
-    if (checkedMirror === null) throw new Error('the report helper must carry a Mirror check')
-
-    const uncheckedCount = {
-      ...checked,
-      gallery: { ...checked.gallery, everListed: null },
-    }
-    expect(parseRunReport(reportLine(uncheckedCount))).toBeNull()
-
-    const oneSided = {
-      ...checked,
-      gallery: {
-        ...checked.gallery,
-        mirror: {
-          missingFromDisk: checkedMirror.missingFromDisk,
-          extraOnDisk: checkedMirror.extraOnDisk,
-          retiredOnDisk: checkedMirror.retiredOnDisk,
-        },
-      },
-    }
-    expect(parseRunReport(reportLine(oneSided))).toBeNull()
   })
 
   it.each<[string, RunDefects]>([

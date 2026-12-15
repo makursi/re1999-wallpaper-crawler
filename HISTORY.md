@@ -1267,6 +1267,39 @@
 
 ---
 
+### 2026-12-15 — 复核修正：退役读数不是缺口，警告、判词与报告读同一份账（spec #185 / 票 #186–#188 两轴 review）
+
+**触因**：#185 的 integration 分支（#186–#188 合并后）经两轴评审。标准轴与规格轴指出七处：Run 的 `raiseDefectWarnings` 仍按 `defects.mirrorGap.extra > 0` 为只含退役图的 `clean` Run 打 `defect: 'mirrorGap'` 警告；报告的 `everListed` 由 `mergeGalleryStats` 重新求并集，而不是来自 `classifyMirror` 的五桶；run-log 读取器把 #186 新增的三个可选键又绑成跨键不变量（`everListed` 的 null 与 Mirror 检查绑定、两个 retired 桶必须同进同退），违反「每个键各自可选」；词表与类型仍把 `retiredOnDisk` / `retiredMissingFromDisk` 叫作 Mirror gap；README 仍把未知文件说成「官网从未列出过」；#186–#188 的端到端用例重复 run → 读报告 → check 的样板；以及需要补一条复核记录。边界不变：报告键、`defects.mirrorGap`、状态文件与真实 `data/` 都不动。
+
+**决策**：
+
+- **一条 unknown 推导，警告与判词共用**：把 `extraOnDisk` 减 `retiredOnDisk` 的纯函数 `unknownOnDiskOf` 放到 `gallery-state.ts`（规则层），`run-log.ts` 与 `RunService` 同读；`raiseDefectWarnings` 只在 unknown 数大于 0 时打 `defect: 'mirrorGap'` 警告，只点名 unknown 文件，计数字段也是 unknown 数量，只有退役图的 Run 不再有该警告；`RunService` 头部与 `raiseDefectWarnings` 注释同步。报告的 `extraOnDisk`、`defects.mirrorGap` 与旧日志判词不变。
+- **`everListed` 从五桶来**：`MirrorBuckets` 增 `everListed`，`classifyMirror` 以四个桶长度之和返回（与 ever-listed 并集相等）；`mergeGalleryStats` 直接用它，不再自己求并集；`{count, files}` 的重复构造收成模块内 `groupOf`。账本测试断言分类器与报告用的 count 都等于四桶长度之和。
+- **读者不再加跨键约束**：`run-log.ts` 的 `refine` 只保留 #186 之前的 Mirror gap / Site asset `null` 不变量，删去 `everListed` 的 null 绑定和 retired 双桶同进同退；删掉期待这两条拒收的测试，新增两条「只带一个可选键」的日志照读用例（`everListed: null` 而 Mirror 已检查；只有 `retiredOnDisk`）。旧日志仍产生原判词。
+- **退役读数是档案读数，不是缺口**：`MirrorGap` 类型改为中性的 `FileGroup`，四个 Mirror 组共用；`run-log.ts` 的 `gapSchema`、`verdict.ts` 的 `recordedGap` 改名 `fileGroupSchema` / `recordedGroup`。`CONTEXT.md` 的 `Mirror gap` 只含 `missingFromDisk` 与 `extraOnDisk`，`retiredOnDisk` / `retiredMissingFromDisk` 明确写成同一块里的档案读数；`Retired entry`、`Run report`、`Complete file`、`CONTEXT-MAP.md`、`architecture.md`、runbook 与设计笔记的读键句同步，`defects.mirrorGap` 原样保留。
+- **README 的未知定义回到词表**：`explained` 条目改为「完整文件、程序记录过的任何 Gallery 清单都从未命名过、也没有被断言为官方文件」，不再说成「官网从未列出过」；名字历史之前退役的文件在断言前仍保持 unknown，与 runbook 一致。
+- **端到端样板只收动线，不藏种子**：新增 `runAndReadReport` 与 `checkRun` 两个小助手（分别承担 run + 读报告 + 日志路径，以及要求退出 0 的 check 输出）；#186/#187/#188 各自保留自己的 Mirror/状态种子与报告、判词断言；#188 补上 check 断言（断言文件全退役后 `Verdict : clean`、`everListed 5`），这是 #187 已有行为的端到端覆盖，不是新行为。
+- **记录**：复核边界（不碰报告键、`defects.mirrorGap`、真实 `data/`、不推 PR）写在本条；没有新配置键、没有数据布局变化、没有移动/删除文件。
+
+**验证**：
+
+- 先红（只写断言、实现未动）：
+  - `wallpaper-command-end-to-end.test.ts` 的两条新警告断言 **2 failed | 12 skipped**：混合用例的 warning `files` 为 `['978_retired.jpg', 'stray.jpg']` 而非 `['stray.jpg']`；退役-only Run 的日志仍有一条 `defect: 'mirrorGap'` 记录。
+  - `gallery-state.test.ts` **2 failed | 13 passed**：分类器返回的桶没有 `everListed`（期望 4，收到缺键对象）。
+  - `run-log.test.ts` **2 failed | 42 passed**：两条只带一个可选键的日志都被拒收（`expected null not to be null`）。
+- 实现后：同一组聚焦分别 **2 passed**、**15 passed**、**44 passed**；端到端重构后单独跑 **14 passed**（14/14）。`pnpm test` **31 files / 343 tests** 全绿（run-log 净增 1 条：删 1 加 2）。`pnpm lint` **0 warnings / 0 errors**（66 files / 185 rules）。最终四件套：`pnpm fmt:check`（75 files）、`pnpm lint`、`pnpm typecheck`、`pnpm test`（31 files / 343 tests）全绿。
+- 没有做的：没有真跑真实站点，没有编辑真实 `data/` 或 owner 的本地 `asserted`，没有推、没有开/改 PR #189，没有改 issue / label。
+
+**教训**：
+
+- **警告和判词必须读同一个推导。** 报告之后 Run 自己下的结论若另算一遍 unknown，就会在 Mirror 已 clean 的夜里继续报警；把减法放在规则层并让两个读者共用，红绿才落在同一句话上。
+- **可选键的意思是「各自可选」，读者不要替写者补不变量。** 跨键约束会把 spec 声明可选的日志拒收；只有写者本来就不会产生的半检查状态才值得保留不变量。
+- **一份账在规则里算完，报告只搬运。** `everListed` 由五桶一次算出并测试与四桶的等式，比在 merge 再求一次并集更能证明账是平的。
+- **术语要同时改类型和散文。** 把退役桶叫 gap，读者就会以为退役图也是缺陷；中性的 `FileGroup` 与词表、架构、context map、runbook 同改，名字才不会在下一步偷偷长回来。
+- **产品文档的未知文件定义不能宽于词表。** 「官网从未列出过」把程序自己的历史与断言丢掉，也把名字历史之前退役的文件说成永久陌生；按词表的三个条件写，README 才不与 runbook 的一次性断言矛盾。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

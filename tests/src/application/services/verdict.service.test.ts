@@ -195,7 +195,7 @@ describe('VerdictService', () => {
     const mirror = recordField(recordField(report, 'gallery'), 'mirror')
     mirror.extraOnDisk = { count: 1, files: ['978_retired.jpg'] }
     mirror.retiredOnDisk = { count: 1, files: ['978_retired.jpg'] }
-    // The reader records the two retired buckets together (#186).
+    // The writer records both retired buckets; the reader accepts each on its own.
     mirror.retiredMissingFromDisk = { count: 0, files: [] }
     recordField(report, 'defects').mirrorGap = { missing: 0, extra: 1 }
     writeRunLog(config, FIXTURE_RUN_ID, report)
