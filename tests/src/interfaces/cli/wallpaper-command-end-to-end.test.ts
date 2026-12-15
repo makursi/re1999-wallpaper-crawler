@@ -1,4 +1,4 @@
-// ── The wallpaper command, driven end to end against a stub origin (#143, #160, #182) ──
+// ── The wallpaper command, driven end to end against a stub origin (#143, #160, #181, #182) ──
 //
 // The command is the whole program — `pnpm wallpaper run` asks the Gallery list,
 // downloads its Wallpapers, writes the Run log and ends it with the report;
@@ -20,7 +20,10 @@
 // second Run on the same root is refused while the first is held at the Gallery
 // list, the first Run's log is the only file a refused start leaves, a killed
 // holder releases the claim, two data roots do not conflict, and `check` takes
-// no claim.
+// no claim. It also pins the write-time image check (#181) where the owner meets
+// it: the stub answers a Wallpaper request with a 200 that is not an image, the
+// Run still reaches its report and exits 0, the report names the class, and no
+// file took the Wallpaper's name.
 
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
@@ -68,10 +71,23 @@ const CONFIG_KEYS = [
   'LOG_LEVEL',
 ]
 
-/** Two Wallpapers, with the bytes the Mirror must hold after the Run. */
+/**
+ * Two Wallpapers, with the bytes the Mirror must hold after the Run. Both are
+ * real one-pixel images because a download is committed only if the write-time
+ * check accepts it (#181): a text body would turn every positive case below
+ * into the refusal case.
+ */
+const JPEG_ONE_PIXEL = Buffer.from(
+  '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==',
+  'base64',
+)
+const PNG_ONE_PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
 const WALLPAPERS = [
-  { id: 1001, path: '/20261213/1001_crimson.jpg', bytes: 'wallpaper-one' },
-  { id: 1002, path: '/20261213/1002_seraph.png', bytes: 'wallpaper-two' },
+  { id: 1001, path: '/20261213/1001_crimson.jpg', bytes: JPEG_ONE_PIXEL },
+  { id: 1002, path: '/20261213/1002_seraph.png', bytes: PNG_ONE_PIXEL },
 ] as const
 
 /** A hung command is killed below the test's own limit, so its output is reported. */
@@ -152,6 +168,11 @@ function deferred(): Deferred {
 interface StubOptions {
   /** Hold the first Gallery list response until the test releases it. */
   holdFirstList?: boolean
+  /**
+   * Answer this Wallpaper path with a 200 whose body is not an image — the
+   * error page or interstitial a CDN can serve with a success status.
+   */
+  notAnImageAt?: string
 }
 
 /**
@@ -200,9 +221,16 @@ function startStub(options: StubOptions = {}): Promise<Stub> {
 
     const wallpaper = WALLPAPERS.find(entry => entry.path === request.url)
     if (request.method === 'GET' && wallpaper !== undefined) {
-      const body = Buffer.from(wallpaper.bytes)
+      const notAnImage = options.notAnImageAt === request.url
+      const body = notAnImage
+        ? Buffer.from('<!doctype html><html><body>the CDN served an error page</body></html>')
+        : Buffer.from(wallpaper.bytes)
       response.writeHead(200, {
-        'content-type': wallpaper.path.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        'content-type': notAnImage
+          ? 'text/html'
+          : wallpaper.path.endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg',
         'content-length': body.byteLength,
       })
       response.end(body)
@@ -422,7 +450,7 @@ describe('the wallpaper command as a real process', () => {
     for (const wallpaper of WALLPAPERS) {
       const name = wallpaperNameOf(wallpaper.path)
       expect(fs.existsSync(path.join(imagesDir, name)), `${name} must be in the Mirror`).toBe(true)
-      expect(fs.readFileSync(path.join(imagesDir, name), 'utf8')).toBe(wallpaper.bytes)
+      expect(fs.readFileSync(path.join(imagesDir, name))).toEqual(wallpaper.bytes)
     }
 
     // The stub really served the list and every Wallpaper: the files above are
@@ -501,9 +529,66 @@ describe('the wallpaper command as a real process', () => {
 
     // The Mirror now holds the stub's bytes under that name, and the atomic
     // write left no temporary sibling.
-    expect(fs.readFileSync(path.join(imagesDir, repairedName), 'utf8')).toBe(WALLPAPERS[0].bytes)
+    expect(fs.readFileSync(path.join(imagesDir, repairedName))).toEqual(WALLPAPERS[0].bytes)
     expect(fs.readdirSync(imagesDir).filter(name => name.endsWith('.part'))).toEqual([])
     expect(stub.requests).toContain(`GET ${WALLPAPERS[0].path}`)
+  }, 120_000)
+
+  it('refuses a Wallpaper whose 200 body is not an image, and still writes its report', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-not-image-')
+    const refused = WALLPAPERS[0]
+    const saved = WALLPAPERS[1]
+    // The CDN answers one Wallpaper's URL with a 200 error page: a success
+    // status is not a promise that the body is a Wallpaper.
+    const stub = await startStub({ notAnImageAt: refused.path })
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+
+    // The refusal is a download outcome, not a Run failure: the report is
+    // written and the command exits 0, exactly as a 404 would.
+    if (outcome.code !== 0) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+    if (report === null) {
+      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+    }
+
+    // The report names the class, and the grouped view groups it by class
+    // because the failure has no failing status to group by.
+    expect(report.download).toMatchObject({ total: 2, ok: 1, failed: 1, skipped: 0 })
+    expect(report.download.failures).toHaveLength(1)
+    expect(report.download.failures[0]).toMatchObject({
+      class: 'not-an-image',
+      url: expect.stringContaining(refused.path),
+    })
+    expect(report.download.failures[0]).not.toHaveProperty('status')
+    expect(report.download.failures[0].reason).toMatch(/not an image/)
+    expect(report.download.failureGroups).toEqual([{ class: 'not-an-image', count: 1 }])
+    // The refusal is visible where the Mirror is read, not hidden: the entry is
+    // missing from disk, while the other Wallpaper was committed.
+    expect(report.defects.mirrorGap).toEqual({ missing: 1, extra: 0 })
+
+    // No file took the refused Wallpaper's name — not even a temporary sibling —
+    // and the next Run can try it again.
+    const imagesDir = path.join(dataRoot, 'images')
+    const refusedName = wallpaperNameOf(refused.path)
+    expect(fs.existsSync(path.join(imagesDir, refusedName))).toBe(false)
+    expect(fs.readdirSync(imagesDir).filter(name => name.endsWith('.part'))).toEqual([])
+    expect(fs.readFileSync(path.join(imagesDir, wallpaperNameOf(saved.path)))).toEqual(saved.bytes)
+    expect(stub.requests).toContain(`GET ${refused.path}`)
+    expect(stub.requests).toContain(`GET ${saved.path}`)
   }, 120_000)
 
   it('refuses a newer data layout with a Chinese refusal and a non-zero exit', async () => {

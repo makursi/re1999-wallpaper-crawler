@@ -51,6 +51,8 @@ pnpm wallpaper run
 
 中途停下再运行也没关系：`data/images/` 里已有的完整文件会跳过，0 字节的文件会重新下载修复。CDN 文件名带内容哈希，同名即同内容。
 
+下载回来的字节先检查格式和结尾，确认是完整图片才保存：服务器用 200 返回错误页或半截图片时，这次不保存，记为一次失败，下次运行重试。
+
 同一数据目录同时只能运行一个 Run。第二个 `pnpm wallpaper run` 会在写入任何文件前拒绝启动，打印被占用的数据目录并退出非零。等前一个 Run 结束，或关闭启动它的终端窗口后再运行；Run 被终止时占用由操作系统释放，下一次启动照常。占用不在磁盘上留下文件。不同数据目录的 Run 可以同时运行，`pnpm wallpaper check` 在 Run 进行中也能用。
 
 ## 检查最近一次运行
@@ -100,7 +102,7 @@ pnpm wallpaper check
 
 1. 读官方清单（`src/core/source/re1999/gallery-client.ts`）：一次请求拿到全部条目和总数。
 2. 生成待下载的地址集合（`src/core/discovery/discovery.ts`）：去重后的壁纸地址。
-3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，完整的文件跳过，0 字节的文件重新下载；瞬时失败（403、5xx、网络错误、超时）立即重试一次，其中 403 会升级为完整浏览器头。
+3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，完整的文件跳过，0 字节的文件重新下载；瞬时失败（403、5xx、网络错误、超时）立即重试一次，其中 403 会升级为完整浏览器头；字节先过图片检查，不是完整图片就不落盘。
 4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm wallpaper check` 从同一份日志读回来。
 
 这四步由 `src/application/services/run.service.ts` 串起来，命令入口在 `src/interfaces/cli/`。

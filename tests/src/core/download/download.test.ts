@@ -21,6 +21,13 @@
 // the declared length and is tested directly, and its wiring is proved by
 // aborting the signal the injected client received — under Vitest's fake timers
 // for `setTimeout` and the clock, so no test waits five minutes for a stall.
+//
+// The image check (#181) is proved through the same exported seams: a 200 whose
+// bytes are not one of the four Wallpaper formats is refused with class
+// `not-an-image`, the injected write is never called, and the tolerance windows
+// are exercised at their exact edges — a JPEG whose end-of-image marker sits
+// 510 bytes from the end is accepted where 511 is refused, and likewise for the
+// PNG, GIF and WebP rules.
 
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -61,6 +68,64 @@ const ASSET: ImageAsset = {
   filename: '1012.jpg',
 }
 
+// ── the image check's fixtures (#181) ──────────────────────────────
+//
+// Every successful response in this file serves one of these, because a
+// download is now committed only if its bytes are an image. They are built
+// around the check's real rules rather than with an encoder: the head names the
+// format, the body between the head and the end marker is arbitrary (the check
+// does not decode), and the trailing bytes are the parameter that walks the end
+// marker through the tolerance window.
+
+/** A JPEG as far as the check reads: SOI, APP0, a body and the end-of-image marker. */
+function jpeg(trailing = 0): Buffer {
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.from('jpeg-body'),
+    Buffer.from([0xff, 0xd9]),
+    Buffer.alloc(trailing, 0x20),
+  ])
+}
+
+/** A PNG as far as the check reads: the signature, a body and the `IEND` chunk. */
+function png(trailing = 0): Buffer {
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from('png-body'),
+    Buffer.from('IEND'),
+    Buffer.alloc(trailing, 0x20),
+  ])
+}
+
+/** A GIF as far as the check reads: the header, a body and the `0x3B` trailer. */
+function gif(trailing = 0): Buffer {
+  return Buffer.concat([
+    Buffer.from('GIF89a'),
+    Buffer.from('gif-body'),
+    Buffer.from([0x3b]),
+    Buffer.alloc(trailing, 0x20),
+  ])
+}
+
+/**
+ * A WebP as far as the check reads: `RIFF`, its declared length, `WEBP` and a
+ * body. The declared length counts everything after the eight-byte RIFF header,
+ * so the default — `WEBP` plus the body — is the file's own length minus eight.
+ */
+function webp(payloadLength = 8, declaredLength = payloadLength + 4): Buffer {
+  const header = Buffer.alloc(12)
+  header.write('RIFF', 0, 'ascii')
+  header.writeUInt32LE(declaredLength, 4)
+  header.write('WEBP', 8, 'ascii')
+  return Buffer.concat([header, Buffer.alloc(payloadLength, 0x20)])
+}
+
+/** The smallest JPEG fixture: every healthy response in this file serves it. */
+const JPEG_BODY = jpeg()
+
+/** A 200 body that is not an image: the error page or interstitial a CDN can send. */
+const HTML_BODY = Buffer.from('<!doctype html><html><body>the CDN sent an error page</body></html>')
+
 const roots: string[] = []
 
 afterEach(() => {
@@ -85,9 +150,14 @@ function scripted(...statuses: number[]): { fetchImpl: DownloadFetch; calls: Cal
   const fetchImpl: DownloadFetch = async (url, init) => {
     calls.push({ url, headers: init.headers })
     const status = statuses[Math.min(round++, statuses.length - 1)]
-    return new Response('bytes', { status })
+    return new Response(JPEG_BODY, { status })
   }
   return { fetchImpl, calls }
+}
+
+/** A fake fetch that answers every request with `body` at a 200. */
+function serving(body: Uint8Array): DownloadFetch {
+  return async () => new Response(body, { status: 200 })
 }
 
 /**
@@ -141,7 +211,7 @@ function oneStalled(stalledEnding: string): DownloadFetch {
       ? new Promise((_resolve, reject) => {
           request.signal.addEventListener('abort', () => reject(request.signal.reason))
         })
-      : Promise.resolve(new Response('bytes', { status: 200 }))
+      : Promise.resolve(new Response(JPEG_BODY, { status: 200 }))
 }
 
 describe('downloadBudgetMs (#179)', () => {
@@ -179,7 +249,7 @@ describe('downloadFile', () => {
     const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
 
     expect(result).toEqual({ status: 200, retried: false })
-    expect(fs.readFileSync(dest, 'utf8')).toBe('bytes')
+    expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
     expect(calls[0].url).toBe(`${CDN}/20260907/1012.jpg`)
     // Both headers are the injected inputs, verbatim: the layer reads no
     // ambient configuration to fill them in.
@@ -206,7 +276,7 @@ describe('downloadFile', () => {
     })
     expect(calls[1].headers.Accept).toContain('image/avif')
     expect(calls[1].headers).not.toHaveProperty('Cookie')
-    expect(fs.readFileSync(dest, 'utf8')).toBe('bytes')
+    expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
   })
 
   it('retries a 5xx once and resends the first attempt’s headers', async () => {
@@ -221,7 +291,7 @@ describe('downloadFile', () => {
       // Only the 403 branch escalates the headers; every other transient class
       // resends the headers the first attempt sent.
       expect(calls[1].headers).toEqual(calls[0].headers)
-      expect(fs.readFileSync(dest, 'utf8')).toBe('bytes')
+      expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
       // No delay between the attempts: the download finished without the fake
       // clock being advanced, and left no timer behind.
       expect(vi.getTimerCount()).toBe(0)
@@ -262,7 +332,7 @@ describe('the download deadline (#179)', () => {
     const signals: AbortSignal[] = []
     const fetchImpl: DownloadFetch = async (_url, request) => {
       signals.push(request.signal)
-      return new Response('bytes', { status: 200 })
+      return new Response(JPEG_BODY, { status: 200 })
     }
 
     const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
@@ -281,13 +351,13 @@ describe('the download deadline (#179)', () => {
       await downloadFile(
         `${CDN}/20260907/1012.jpg`,
         dest,
-        mechanisms(async () => new Response('bytes', { status: 200 })),
+        mechanisms(async () => new Response(JPEG_BODY, { status: 200 })),
       )
 
       // The header budget was replaced by the body budget, which was cleared
       // when the write finished: nothing is left to fire after the download.
       expect(vi.getTimerCount()).toBe(0)
-      expect(fs.readFileSync(dest, 'utf8')).toBe('bytes')
+      expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
     })
   })
 
@@ -391,7 +461,7 @@ describe('the transient retry (#180)', () => {
             request.signal.addEventListener('abort', () => reject(request.signal.reason))
           })
         }
-        return Promise.resolve(new Response('bytes', { status: 200 }))
+        return Promise.resolve(new Response(JPEG_BODY, { status: 200 }))
       }
 
       const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
@@ -410,7 +480,7 @@ describe('the transient retry (#180)', () => {
       // a fresh controller whose deadline never ran out.
       expect(signals[0].aborted).toBe(true)
       expect(signals[1].aborted).toBe(false)
-      expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
+      expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
       expect(vi.getTimerCount()).toBe(0)
     })
   })
@@ -437,7 +507,7 @@ describe('downloadOne', () => {
     const repaired: string[] = []
     const fetchImpl: DownloadFetch = async () => {
       calls++
-      return new Response('bytes', { status: 200 })
+      return new Response(JPEG_BODY, { status: 200 })
     }
 
     const outcome = await downloadOne(ASSET, {
@@ -471,8 +541,8 @@ describe('downloadOne', () => {
     })
 
     expect(calls).toHaveLength(1)
-    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: 5 })
-    expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
+    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: JPEG_BODY.length })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
     // Filling the empty file is the repair the batch collects for its warning.
     expect(repaired).toEqual(['1012.jpg'])
   })
@@ -562,7 +632,7 @@ describe('downloadOne', () => {
       let calls = 0
       const fetchImpl: DownloadFetch = async () => {
         if (calls++ === 0) throw new TypeError('fetch failed')
-        return new Response('bytes', { status: 200 })
+        return new Response(JPEG_BODY, { status: 200 })
       }
 
       const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
@@ -576,7 +646,7 @@ describe('downloadOne', () => {
         // The retry is immediate: no delay was waited out on the fake clock.
         durationMs: 0,
       })
-      expect(fs.readFileSync(path.join(dir, '1012.jpg'), 'utf8')).toBe('bytes')
+      expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
     })
   })
 
@@ -604,9 +674,9 @@ describe('downloadOne', () => {
   it('classifies a failed write as network and leaves no file under the final name', async () => {
     const dir = scratch()
     const { fetchImpl } = scripted(200)
-    const writes: { file: string; payload: string }[] = []
+    const writes: { file: string; payload: Buffer }[] = []
     const writeFile: DownloadWrite = (file, payload) => {
-      writes.push({ file, payload: new TextDecoder().decode(payload) })
+      writes.push({ file, payload: Buffer.from(payload) })
       throw new Error('ENOSPC: no space left on device')
     }
 
@@ -614,7 +684,9 @@ describe('downloadOne', () => {
 
     // The bytes and the final name reached the injected mechanism; the failure
     // is the mechanism's, not a second write of our own.
-    expect(writes).toEqual([{ file: path.join(dir, '1012.jpg'), payload: 'bytes' }])
+    expect(writes).toHaveLength(1)
+    expect(writes[0].file).toBe(path.join(dir, '1012.jpg'))
+    expect(writes[0].payload.equals(JPEG_BODY)).toBe(true)
     expect(outcome).toMatchObject({
       kind: 'failed',
       filename: '1012.jpg',
@@ -635,6 +707,222 @@ describe('downloadOne', () => {
 
     expect(calls[0].url).toBe(`${SITE.baseOrigin}/pictures/1012.jpg`)
     expect(outcome).toMatchObject({ kind: 'ok', url: `${SITE.baseOrigin}/pictures/1012.jpg` })
+  })
+})
+
+describe('the image check (#181)', () => {
+  it('refuses a 200 whose body is HTML with class not-an-image and leaves the name free', async () => {
+    const dir = scratch()
+    let round = 0
+    const fetchImpl: DownloadFetch = async () => {
+      round++
+      return new Response(round === 1 ? HTML_BODY : JPEG_BODY, { status: 200 })
+    }
+
+    // The spy still writes, so the old code's behaviour is observed rather than
+    // hidden behind a fake that cannot succeed: today the HTML is committed, and
+    // the test's point is that after the check the atomic write is never called.
+    const writes: string[] = []
+    const writeFile: DownloadWrite = (file, payload) => {
+      writes.push(file)
+      writeFileAtomically(file, payload)
+    }
+
+    const first = await downloadOne(ASSET, {
+      destDir: dir,
+      site: SITE,
+      fetchImpl,
+      writeFile,
+    })
+
+    expect(first).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'not-an-image',
+    })
+    // Not an HTTP failure: the class carries the reason, so it groups without a
+    // status.
+    expect(first).toHaveProperty('status', undefined)
+    expect(writes).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual([])
+
+    // No file took the Wallpaper's name, so the next Run tries again instead of
+    // skipping it.
+    const second = await downloadOne(ASSET, { destDir: dir, ...mechanisms(serving(JPEG_BODY)) })
+    expect(second).toMatchObject({ kind: 'ok', filename: '1012.jpg' })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
+  })
+
+  it('rejects a non-image body before calling the injected write', async () => {
+    const dir = scratch()
+    const dest = path.join(dir, '1012.jpg')
+    const writes: string[] = []
+
+    await expect(
+      downloadFile(`${CDN}/20260907/1012.jpg`, dest, {
+        site: SITE,
+        fetchImpl: serving(HTML_BODY),
+        writeFile: file => writes.push(file),
+      }),
+    ).rejects.toThrow(/not an image/)
+
+    // The refusal is a rejected download: the atomic write is never called, so
+    // no final name and no temporary sibling appear.
+    expect(writes).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('refuses a JPEG cut short before its end-of-image marker', async () => {
+    const dir = scratch()
+    // The first bytes are a perfectly valid JPEG; the transfer stopped before
+    // the FF D9 marker, which is exactly what a truncated response leaves.
+    const complete = jpeg()
+    const truncated = complete.subarray(0, complete.length - 2)
+
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      ...mechanisms(serving(truncated)),
+    })
+
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'not-an-image',
+    })
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('accepts a JPEG with bytes after its end-of-image marker', async () => {
+    const dir = scratch()
+    const body = jpeg(10)
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(serving(body)) })
+
+    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: body.length })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(body)
+  })
+
+  it('accepts a PNG under a .jpg name: the extension is not compared with the format', async () => {
+    const dir = scratch()
+    const body = png()
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(serving(body)) })
+
+    expect(outcome).toMatchObject({ kind: 'ok', filename: '1012.jpg', bytes: body.length })
+    expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(body)
+  })
+
+  it.each([
+    {
+      name: 'accepts a JPEG whose end-of-image marker is 510 bytes from the end',
+      bytes: jpeg(510),
+      accepted: true,
+    },
+    {
+      name: 'refuses a JPEG whose end-of-image marker is 511 bytes from the end',
+      bytes: jpeg(511),
+      accepted: false,
+    },
+    {
+      name: 'accepts a PNG whose IEND chunk is 60 bytes from the end',
+      bytes: png(60),
+      accepted: true,
+    },
+    {
+      name: 'refuses a PNG whose IEND chunk is 61 bytes from the end',
+      bytes: png(61),
+      accepted: false,
+    },
+    {
+      name: 'accepts a GIF whose trailer is 63 bytes from the end',
+      bytes: gif(63),
+      accepted: true,
+    },
+    {
+      name: 'refuses a GIF whose trailer is 64 bytes from the end',
+      bytes: gif(64),
+      accepted: false,
+    },
+    {
+      name: 'accepts a WebP whose RIFF length equals its actual length minus eight',
+      bytes: webp(8),
+      accepted: true,
+    },
+    {
+      name: 'refuses a WebP whose RIFF length is one byte short',
+      bytes: webp(8, 11),
+      accepted: false,
+    },
+    {
+      name: 'refuses a WebP whose RIFF length is one byte long',
+      bytes: webp(8, 13),
+      accepted: false,
+    },
+  ])('$name', async ({ bytes, accepted }) => {
+    const dir = scratch()
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(serving(bytes)) })
+
+    expect(outcome).toMatchObject(
+      accepted
+        ? { kind: 'ok', filename: '1012.jpg' }
+        : { kind: 'failed', filename: '1012.jpg', class: 'not-an-image' },
+    )
+    // One assertion for both sides of the boundary: the accepted body is the
+    // only name in the directory and holds the fixture; the refused one leaves
+    // the directory empty.
+    expect(fs.readdirSync(dir)).toEqual(accepted ? ['1012.jpg'] : [])
+    const onDisk = accepted ? fs.readFileSync(path.join(dir, '1012.jpg')) : null
+    expect(onDisk).toEqual(accepted ? bytes : null)
+  })
+
+  it('leaves an existing 0-byte file untouched when the body is empty', async () => {
+    const dir = scratch()
+    const dest = path.join(dir, '1012.jpg')
+    // The shape the repair exists for: the final name is there, the bytes are
+    // not. An empty 200 body is now a refusal, not a repair.
+    fs.writeFileSync(dest, '')
+    const repaired: string[] = []
+    const writes: string[] = []
+    const writeFile: DownloadWrite = (file, payload) => {
+      writes.push(file)
+      writeFileAtomically(file, payload)
+    }
+
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      site: SITE,
+      fetchImpl: serving(Buffer.alloc(0)),
+      writeFile,
+      onRepair: name => repaired.push(name),
+    })
+
+    expect(outcome).toMatchObject({ kind: 'failed', filename: '1012.jpg', class: 'not-an-image' })
+    // The Mirror keeps exactly what it held: the empty file is still empty, the
+    // atomic write is never called, the repair is not reported, and nothing else
+    // appeared under the name.
+    expect(writes).toEqual([])
+    expect(fs.readFileSync(dest)).toEqual(Buffer.alloc(0))
+    expect(repaired).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual(['1012.jpg'])
+  })
+
+  it('keeps the retry flag when a retried 403 answers with a non-image', async () => {
+    const dir = scratch()
+    let round = 0
+    const fetchImpl: DownloadFetch = async () => {
+      round++
+      return new Response(round === 1 ? 'denied' : HTML_BODY, { status: round === 1 ? 403 : 200 })
+    }
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'not-an-image',
+      retried: true,
+    })
   })
 })
 
