@@ -1072,6 +1072,46 @@
 
 ---
 
+### 2026-12-15 — 下载只在它是图片时才落盘：头表命名格式，尾规则证明没被截断（spec #176 / 票 #181）
+
+**触因**：一个 200 从来不是「这是图片」的承诺。CDN 可以把错误页或拦截页用 200 返回，Download 把这些字节原样写到壁纸的最终名下；从下一次 Run 起，Content-hash skip 就永远跳过它，Mirror gap 把它算作存在。半截响应同理，而且更隐蔽：被截断的 JPEG 前四个字节完全合法，只查文件头的检查会放它过去——#165 的原子写保证了「最终名只在写完成时出现」，却保证不了「写下去的字节是完整的图片」。spec #176 把下载的三条承诺拆成 #178–#181：#178 让失败说出类别、#179 给了截止，本票补上第三条——提交前先看已经入内存的字节。
+
+**决策**：
+
+- **头表 + 尾规则，纯函数落在 `src/core/download/image-check.ts`**。头命名格式：JPEG `FF D8 FF`、PNG `89 50 4E 47`、GIF `47 49 46 38`、WebP `52 49 46 46` 且偏移 8 处是 `WEBP`——正是壁纸文件扩展名清单接受的四类。尾证明没被截断，容差窗口按「标记必须整个落在窗口内」定义：JPEG 的 `FF D9` 在最后 512 字节内，PNG 的 `IEND` 在最后 64 字节内，GIF 的 `0x3B` 尾字节在最后 64 字节内，WebP 的 RIFF 长度字段必须等于实际长度减八。一次头表比较加一次尾窗口字节搜索，没有图像库、没有第二运行时、没有解码。
+- **写时才查，查在 `downloadFile` 里**：`arrayBuffer()` 之后、注入的 `writeFile` 之前。拒绝在这里抛出 `NotAnImageError`，所以原子写从未被调用，最终名保持它原来的样子（通常是不存在），下一次 Run 重新尝试。`downloadOne` 把它翻译成 `failed` outcome，class `not-an-image`，没有 `status`（组视图因此按 class 分组）；错误消息带上具体原因，报告和手工排查都读得到。`NotAnImageError` 自带 `retried`，所以「403 重试后返回的又不是图片」仍计入重试次数与 `persistentFailures`，重试的含义不变。
+- **扩展名不与格式比对**：文件名是壁纸的身份，`.jpg` 里装 PNG 只是怪、不是坏；按名字拒收是等着发生的误拒。尾标记之后还有字节也接受——容差窗口的定义就是「标记仍落在窗口内」，不是「标记恰好是最后两个字节」。
+- **不检查已存在的文件**：检查只在写入内存字节时运行；presence 仍是「非空文件」，读 Mirror 时逐个读字节是这条问题的开放另一半，留给 presence（`docs/notes/bounded-downloads.md`，Open）。所以旧版本留下的非空截断文件仍算完整。
+- **测试走 Download 导出的函数与真命令**（spec #176 Testing Decisions）。单元层用注入的 fetch 与注入的 write 证明：HTML body 被拒且 write 从未调用、截断 JPEG 被拒、尾随字节被接受、四种格式的窗口边界（接受边与拒绝边各一条）、扩展名不匹配被接受、空 body 不再写成空文件、重试后的非图片保留 `retried`。命令层新增一条：stub 用 200 返回非图片，Run 仍退出 0 并写出报告，报告带 class、`failureGroups` 有 `{class: 'not-an-image', count}`、Mirror 里没有该名字；既有 e2e 的正例 stub 换成真实 1×1 JPEG/PNG，`data-cycle-survival` 的假响应换成检查接受的 JPEG 字节，否则每个正例自己就会变成拒绝用例。
+- **被否决的**（理由都已在 `docs/notes/bounded-downloads.md`）：只查头不查尾——截断 JPEG 的头完全合法，原子写的最后一个洞就留在那里；程序内用 Python/Pillow 解码——前置只有 Node 与 pnpm，且实测 Node 头尾扫描 133 ms 对 Pillow 全量解码 2.31 s；引入任何图像库或第二运行时；比对扩展名与格式；在读 Mirror 时检查已有文件（presence 的问题，不是本票的）；为误拒放宽到「只要认出格式就收」。
+- **活散文与记录**：`download.ts` 的头与失败类别注释、架构树新增 `image-check.ts` 行并更新 download 与 e2e 两行、`CONTEXT.md` 的 `Download` / `Download outcome` / `Complete file` / 下载管线、README 的运行段与结构第 3 步、runbook 的 Download 读法 / defect 读法 / 优化线索（`not-an-image` 的处置：手工取 URL 看一眼，判断是检查错了还是文件坏了）、`bounded-downloads.md` 补实现细节、`atomic-write.md` 的 Open 收窄为「已有文件」。不加 ADR：决策树已在设计笔记里，变更窄且可逆。
+
+**验证**：
+
+- 先红后绿（TDD）：只加测试、不动实现时跑 `download.test.ts` 与端到端命令测试，**11 failed | 38 passed**。十一条红：
+  - `the image check (#181) > refuses a 200 whose body is HTML with class not-an-image and leaves the name free`（`:597`，`AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`——旧代码把 HTML 写成了 `.jpg` 并报 `ok`）。
+  - `the image check (#181) > rejects a non-image body before calling the injected write`（`:625`，`AssertionError: promise resolved "{ status: 200, retried: false }" instead of rejecting`）。
+  - `the image check (#181) > refuses a JPEG cut short before its end-of-image marker`（`:646`，同样是 `ok` 对 `failed`）。
+  - 容差表的五条拒绝边（`:724`，`expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`）：JPEG 的标记在 511 字节处、PNG 的 `IEND` 在 61 字节处、GIF 的尾字节在 64 字节处、WebP 的 RIFF 长度短一字节与长一字节。
+  - `the image check (#181) > leaves an existing 0-byte file untouched when the body is empty`（`:758`，旧代码把空 body 写回空的最终名并报 `ok`）。
+  - `the image check (#181) > keeps the retry flag when a retried 403 answers with a non-image`（`:779`，同样是 `ok` 对 `failed`）。
+  - 端到端 `refuses a Wallpaper whose 200 body is not an image, and still writes its report`（`:570`，`AssertionError: expected { total: 2, ok: 2, skipped: +0, …(13) } to match object { total: 2, ok: 1, failed: 1, …(1) }`——两个 200 都被当成成功，非图片那个也落了盘）。
+  - 六条接受边（JPEG 510 / PNG 60 / GIF 63 / WebP 等长、尾随字节、扩展名不匹配）在旧代码上本来就绿，和预期一致：它们守的是「不误拒」，不是新的失败路径，所以没有为它们伪造红。
+- 实现后同一组 **49/49 绿**（`download.test.ts` 38 + e2e 11；再加 `data-cycle-survival` 1 条，下载相关的三个文件 39/39 绿）。
+- 四件套：`pnpm fmt:check` 通过（69 files）、`pnpm lint` 0 warning 0 error（61 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 285 tests**（基线 28 / 268，新增 17 条：单元 16 + 端到端 1）。
+- **语料审计**：把实现的检查跑在真实 Mirror 的 1095 个图片文件（2,227.3 MB，不含 `.gallery-state.json`）上，**0 拒绝**——误拒风险在现有语料上没有兑现；这个数取代不了手工判断，但说明窗口不是一上来就错。
+- 既有断言未被削弱：改的只是正例的字节（`download.test.ts` 的 `scripted` / `oneStalled` / 直接构造的 `Response`、`data-cycle-survival` 的假响应、e2e 的 `WALLPAPERS` 与两处 `readFileSync` 比较改成 Buffer）；403 重试、0 字节修复、deadline、跳过、`network` / `http` / `timeout` 分类的期望全部原样通过。合并 integration 后 #182 的四条并发用例共用同一份 stub，同一组真实图片让它们继续绿。
+- 没有做的：没有真跑 2 GB 级 Run；没有在写入之外读已有文件；误拒只在现有语料上量过，没遇到真实的 `not-an-image` 现场。
+
+**教训**：
+
+- **头是格式，尾是完整性，两个问题。** 截断 JPEG 的前几字节完全合法，只查头等于给半截文件发通行证；原子写把「写到一半」挡在最终名之外，尾规则才挡住「传了一半」进入原子写。两件事都在同一份已入内存的 buffer 上完成，成本是一遍窗口搜索。
+- **正例里的假响应也是承诺。** 这个仓库的单元 stub 曾经返回 `'bytes'`，端到端 stub 返回 `'wallpaper-one'`——在改动之前它们都是绿的，因为代码确实什么都收。加了检查后，每个正例都必须变成真图片，否则「测试全绿」只是因为测试数据本身就是坏的。改 fixture 不是削弱断言，是把断言指向新的承诺。
+- **容差窗口就是误拒风险，必须配一条人工处置。** 一个被误拒的合法图片会永远重试；光有窗口数字不够，报告要带 class 与 reason，runbook 要写清「手工取 URL 看一眼，判断是检查错还是文件坏」。没有这个动作，红线上没人能判定哪边该改。
+- **不引入图像库的证明是语料，不是口号。** 1095 个真文件、0 拒绝，比「四字节表加字节搜索应该够」有分量；而写时检查只读一个已经拿到的 buffer，才让这个证明成立。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

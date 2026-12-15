@@ -80,12 +80,15 @@ write.
 
 ## Open
 
-- **Image magic-byte validation.** A non-empty but truncated file is still a
-  complete file to this mechanism, and a file an older version wrote and cut
-  short is still trusted, because nothing can tell it from a small image without
-  reading the bytes. The thorough form of "complete" needs a per-format table and
-  a policy for a file that fails the check; that is its own decision, not this
-  mechanism's. It is the answer to the one class this change cannot reach.
+- **Image magic-byte validation of a file already on disk.** A non-empty but
+  truncated file is still a complete file to this mechanism, and a file an older
+  version wrote and cut short is still trusted, because nothing can tell it from
+  a small image without reading the bytes. A new download's bytes are now
+  checked before this mechanism is called (`src/core/download/image-check.ts`,
+  #181): the head must name JPEG, PNG, GIF or WebP and the tail must prove the
+  body was not cut short. What stays open is the file already on disk — the
+  per-file read a check of the Mirror would need, which belongs with presence
+  (`docs/notes/bounded-downloads.md`, Open).
 - **Repair visibility.** The report deliberately has no key for a repair, so the
   untracked warning line is the only record that the Run fixed something. Whether
   one warning line is enough for an owner to learn their Mirror was wrong —

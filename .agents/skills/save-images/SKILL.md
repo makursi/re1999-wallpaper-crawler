@@ -128,6 +128,14 @@ Judge the report block by block:
   the response stalled, or trickled past the budget derived from its declared
   length (#179). It is not a session or header problem, and it leaves no file
   under the Wallpaper's name.
+  A `class: "not-an-image"` failure is one the write-time check refused: the
+  body's head named none of JPEG, PNG, GIF or WebP, or its tail was cut short
+  (#181). It leaves no file under the Wallpaper's name either, so the next Run
+  tries it again. When one appears, fetch the URL by hand and look at it, then
+  decide whether the bytes are genuinely broken (an error page served with a
+  200, a truncated transfer) or the check is wrong (a valid image that falls
+  outside a tolerance window) — and record which. A guess here is how a false
+  rejection becomes permanent.
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -164,6 +172,9 @@ Judge the report block by block:
   403 retry), not at a session: no Cookie header is sent any more. A
   `failureGroups` group carrying `class: "timeout"` points at responses that
   stalled rather than at the request, and the next Run is the retry.
+  A `class: "not-an-image"` group points at what the CDN sent rather than at
+  the request; if it refuses real Wallpapers, the check's windows are the
+  suspect, not the file.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
   unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
   checked is not the same as checked-and-clean**.
@@ -208,7 +219,9 @@ Reading traps — the numbers that get misread:
 Optimization leads to look for: low `rescueRate` ⇒ retry/header policy;
 `failureGroups` dominated by one status or class ⇒ that status's or class's
 handling (a `timeout` group ⇒ the CDN is stalling the response, not rejecting
-the request); high `avgDownloadMs` ⇒ batch-size/parallelism tuning;
+the request; a `not-an-image` group ⇒ fetch one of the URLs by hand first — the
+check refusing a real image is a false reject, not a CDN fact); high
+`avgDownloadMs` ⇒ batch-size/parallelism tuning;
 `gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
 the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;
 a list failure ⇒ the endpoint's availability/`pageSize`, not the render.

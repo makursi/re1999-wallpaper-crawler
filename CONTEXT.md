@@ -122,7 +122,10 @@ asset's file name. A file already there is skipped only when it is complete; a
 it repaired (#172). Every attempt is bounded by a deadline derived from the
 response's declared length — a rate floor, a floor and a ceiling for the budget,
 and a flat cap when no length is declared — and an abort is a `failed` outcome
-of class `timeout` (#179).
+of class `timeout` (#179). The bytes are checked before they are written: a body
+whose head is not JPEG, PNG, GIF or WebP, or whose tail is cut short, is a
+`failed` outcome of class `not-an-image`, and the atomic write is never called
+(#181).
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -131,8 +134,8 @@ A repaired empty file is `ok`, because the Run did fetch it this time.
 A `failed` outcome carries its class: `http` when the failure had an HTTP
 status, `network` when the request rejected or the write failed, `timeout` when
 the deadline aborted it, and `not-an-image` when the bytes failed the image
-check. The union declares all four; #178 produces `http` and `network`, #179
-adds `timeout`, and #181 adds `not-an-image`. The Run report's failure entries
+check. The union declares all four; #178 produced `http` and `network`, #179
+added `timeout`, and #181 added `not-an-image`. The Run report's failure entries
 carry the class, and `failureGroups` groups by status when there is one and by
 class when there is not.
 _Avoid_: result, status
@@ -246,11 +249,14 @@ _Avoid_: storage, workspace, user folder
 **Complete file**:
 The state a Wallpaper file is in when its final name exists and it is non-empty.
 That is the one meaning of presence (#172): the content-hash skip, the Mirror gap
-and the check command's file probe all demand it, so a 0-byte file is absent. A
-non-empty truncated file is still "complete" to this program — telling it from a
-small image needs the file's bytes, and magic-byte validation is an open
-decision (`docs/notes/atomic-write.md`, Open).
-_Avoid_: valid image, verified image, intact file (this program reads no bytes)
+and the check command's file probe all demand it, so a 0-byte file is absent.
+Since #181 a new download is checked before it is committed — the bytes must be
+a complete image — but a file already on disk is not re-read: a non-empty
+truncated file an older version wrote is still "complete" to this program.
+Checking existing files is the open half (`docs/notes/bounded-downloads.md`,
+Open).
+_Avoid_: valid image, verified image, intact file (the write-time check reads a
+new download's bytes; presence does not)
 
 **Partial file**:
 A file a write did not finish. It never carries a Wallpaper's name: an atomic
@@ -287,7 +293,9 @@ list carries the whole inventory, so a Run's URL set is complete by construction
    complete — the final name exists and the file is non-empty (Content-hash
    skip). A 0-byte file is downloaded again. Each attempt is bounded by a
    deadline derived from the declared length, and an abort is a `timeout`
-   failure that leaves no file; no session cookie is sent.
+   failure that leaves no file; no session cookie is sent. A body that is not a
+   complete image is a `not-an-image` failure, refused before the atomic write
+   (#181).
 2. On 403, retry once with full browser headers (403 retry).
 3. Summarize ok / skipped / failed + total size on disk, then refresh the
    Gallery state from the same list: compare it with the Mirror and record the

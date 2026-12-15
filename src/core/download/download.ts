@@ -15,6 +15,12 @@
 // skip's size check, and the byte count the report carries after a write — and
 // hands the bytes to the mechanism, which the composition root binds.
 //
+// The bytes are checked before they are committed (#181): the head names one of
+// the four Wallpaper formats and the tail proves the body was not cut short (the
+// rules live in `image-check.ts`). A body that fails is refused with class
+// `not-an-image` before the write is called, so the Mirror keeps exactly what it
+// held and no file takes the Wallpaper's name — the next Run tries again.
+//
 // Every attempt has a deadline derived from the length the response declares
 // (#179). The HTTP client's own timeouts are per-chunk idle timers: a response
 // that trickles a small chunk inside every window never trips them, and because
@@ -23,7 +29,8 @@
 // the response, then a body budget re-armed once `Content-Length` is known
 // covers the body; the abort ends the attempt. A failed download carries its
 // class: `timeout` when the deadline aborted it, `http` when the site answered
-// with a failing status, `network` when the request rejected or the write failed.
+// with a failing status, `not-an-image` when the bytes failed the check,
+// `network` when the request rejected or the write failed.
 
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
@@ -34,12 +41,28 @@ import type { Logger } from 'pino'
 import type { ImageAsset } from '../assets/image-asset.js'
 import type { DownloadFailureClass, DownloadOutcome } from '../report/report.js'
 import { isPresentWallpaperFile } from '../wallpaper-url.js'
+import { checkImageBytes } from './image-check.js'
 
 // ── error carrying an HTTP status ──────────────────────────────────
 
 export class HttpError extends Error {
   constructor(public status: number) {
     super(`HTTP ${status}`)
+  }
+}
+
+/**
+ * The body failed the image check: it is not one of the four Wallpaper formats,
+ * or it was cut short. It carries the retry flag so a failure that survived the
+ * 403 upgrade still counts as a retried one, and its message carries the
+ * checker's reason into the report.
+ */
+class NotAnImageError extends Error {
+  constructor(
+    reason: string,
+    public retried: boolean,
+  ) {
+    super(`not an image: ${reason}`)
   }
 }
 
@@ -285,13 +308,20 @@ export async function downloadFile(
       // is the phase a slow drip cannot survive and the one the client's
       // per-chunk idle timer never catches.
       armDeadline(downloadBudgetMs(declaredLengthOf(response)))
-      const payload = await response.arrayBuffer()
+      const payload = Buffer.from(await response.arrayBuffer())
+
+      // The body is committed only if it is an image (#181): the head names the
+      // format and the tail proves it was not cut short. The refusal throws here,
+      // before the injected write, so the Mirror keeps what it held and no file
+      // takes the Wallpaper's name.
+      const image = checkImageBytes(payload)
+      if (!image.ok) throw new NotAnImageError(image.reason, retry)
 
       // The final name is the mechanism's to create: a write that fails commits
       // nothing, so the final name keeps what it held — nothing, or the empty
       // file the repair was about — and a temporary file may remain. Nothing
       // here may touch the final name.
-      writeFile(dest, Buffer.from(payload))
+      writeFile(dest, payload)
       return { status: response.status, retried: retry }
     } catch (error) {
       // An abort during either phase is the deadline running out. The client may
@@ -346,9 +376,10 @@ export async function downloadOne(
   try {
     const { status, retried } = await downloadFile(absUrl, dest, { site, fetchImpl, writeFile })
     const bytes = fs.statSync(dest).size
-    // An empty file was there and the fetched bytes filled it. A server that
-    // answers with an empty body again leaves it empty: that is the existing
-    // `emptyFiles` defect, not a repair.
+    // An empty file was there and the fetched bytes filled it. A successful
+    // attempt always carries an image's bytes — an empty or non-image body is
+    // refused before the write (#181) — so the empty-body shape `emptyFiles`
+    // used to see is now a `not-an-image` failure instead.
     if (held === 0 && bytes > 0) onRepair?.(filename)
     return {
       kind: 'ok',
@@ -368,22 +399,33 @@ export async function downloadOne(
       reason: String(err),
       class: failureClassOf(err),
       status,
-      // a failed 403 means the retry was attempted and still failed
-      retried: status === 403 ? true : undefined,
+      retried: retriedOf(err),
       durationMs: Date.now() - start,
     }
   }
 }
 
 /**
- * The class a failed download reports. The deadline's abort is its own class —
- * not a network error — because it says "the CDN stalled" rather than "the
- * connection failed".
+ * The class a failed download reports. The deadline's abort and the image
+ * check's refusal are their own classes — not network errors — because they say
+ * "the CDN stalled" and "the CDN sent something that is not a Wallpaper" rather
+ * than "the connection failed".
  */
 function failureClassOf(error: unknown): DownloadFailureClass {
   if (error instanceof DownloadTimeoutError) return 'timeout'
+  if (error instanceof NotAnImageError) return 'not-an-image'
   if (error instanceof HttpError) return 'http'
   return 'network'
+}
+
+/**
+ * Whether the failed download made a second attempt. A 403 that still fails, and
+ * a 403 whose retry returned a non-image, both did; the report's persistent-
+ * failure count reads this flag.
+ */
+function retriedOf(error: unknown): true | undefined {
+  if (error instanceof NotAnImageError) return error.retried ? true : undefined
+  return error instanceof HttpError && error.status === 403 ? true : undefined
 }
 
 /**

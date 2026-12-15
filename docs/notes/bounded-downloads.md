@@ -52,17 +52,21 @@ whole spec.
   Mirror keeps what it held and the next Run tries again. The extension is not
   compared with the format: the file name is the Wallpaper's identity, and a
   `.jpg` that holds a PNG is odd, not broken. The check runs at write time, on
-  bytes already in memory. No image library and no second runtime enter the
-  program: a four-byte table and byte searches need none, and on the measured
-  Mirror a full Pillow decode of all 1095 files (2.34 GB) took 2.31 s while a
-  head-and-tail pass in Node took 133 ms and also catches truncation, which the
-  head alone cannot.
+  bytes already in memory: `src/core/download/image-check.ts` holds the head
+  table and the tail rules, and `downloadFile` runs it between reading the body
+  and calling the injected write, so a refusal throws before the atomic write.
+  Run over the real Mirror, the implemented check refused none of the 1095
+  image files. No image library and no second runtime enter the program: a
+  four-byte table and byte searches need none, and on the measured Mirror a full
+  Pillow decode of all 1095 files (2.34 GB) took 2.31 s while a head-and-tail
+  pass in Node took 133 ms and also catches truncation, which the head alone
+  cannot.
 - **A failure says what kind it was** (#178). A failed download outcome carries
   a class from the four-value union: `http` (it had a status), `network` (the
   request rejected, or the write failed), `timeout` (the deadline aborted it)
-  and `not-an-image` (the bytes failed the check). The union declares all four
-  from #178; #178 produced `http` and `network`, #179 adds `timeout`, and #181
-  adds `not-an-image`. The report's failure entries carry the class; the
+  and `not-an-image` (the bytes failed the check). The union declares all four;
+  #178 produced `http` and `network`, #179 added `timeout`, and #181 added
+  `not-an-image`. The report's failure entries carry the class; the
   Run-log reader accepts a log written before the class existed by making it
   optional, and still produces a verdict for that log. The grouped failure view
   groups by status when a failure has one and by class when it does not, so a
