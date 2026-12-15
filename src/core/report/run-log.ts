@@ -24,11 +24,13 @@
 // and no dropped Site asset, never "not checked" (only a `null` is that). The
 // verdict is three-state either way, and a defect an old log carries is still a
 // defect. A failure's class (#178) is likewise optional here: a log written
-// before it still reads, and its status-only failure groups still parse.
+// before it still reads, and its status-only failure groups still parse. The
+// archive keys (#186) are optional too: a log written before them still reads,
+// and its verdict is the verdict it always produced.
 
 import { z } from 'zod'
 
-import type { GalleryState } from '../gallery/gallery-state.js'
+import type { GalleryState, GalleryStats, MirrorGap } from '../gallery/gallery-state.js'
 import { DOWNLOAD_FAILURE_CLASSES } from './report.js'
 import type {
   DiscoveryStats,
@@ -68,17 +70,40 @@ export type ParsedDownloadMetrics = Omit<DownloadMetrics, 'failures'> & {
 }
 
 /**
+ * The report's Mirror block as a log may carry it: the current writer's shape,
+ * with the retired buckets optional because a log written before #186 lacks
+ * them. An absent retired bucket is "not recorded", never "recorded as none".
+ */
+export type ParsedMirrorStats = Omit<
+  NonNullable<GalleryStats['mirror']>,
+  'retiredOnDisk' | 'retiredMissingFromDisk'
+> & {
+  retiredOnDisk?: MirrorGap
+  retiredMissingFromDisk?: MirrorGap
+}
+
+/** The report's Gallery block as a log may carry it, with the archive keys optional. */
+export type ParsedGalleryStats = Omit<GalleryStats, 'everListed' | 'mirror'> & {
+  everListed?: number | null
+  mirror: ParsedMirrorStats | null
+}
+
+/**
  * A Run report as a Run log carries it: the current writer's shape plus the keys
  * an older log still has (#161). The retired keys are optional because a new
  * report does not write them; their absence reads as the retirement says — no
  * leak and no Site asset section — never as "not checked", which stays the
  * meaning of the `null`s the writer still writes.
  */
-export type ParsedRunReport = Omit<RunReport, 'discovery' | 'defects' | 'download' | 'failures'> & {
+export type ParsedRunReport = Omit<
+  RunReport,
+  'discovery' | 'defects' | 'download' | 'failures' | 'gallery'
+> & {
   discovery: DiscoveryStats & RetiredDiscoveryStats
   defects: RunDefects
   download: ParsedDownloadMetrics
   failures: ParsedFailure[]
+  gallery: ParsedGalleryStats
   /** The Site asset section the writer stopped emitting in #161. */
   siteAssets?: { count: number; urls: string[] }
 }
@@ -184,7 +209,16 @@ const galleryStatsSchema = z.object({
   newSinceLastRun: z.number().int().nullable(),
   newFiles: z.array(z.string()),
   firstRun: z.boolean(),
-  mirror: z.object({ missingFromDisk: gapSchema, extraOnDisk: gapSchema }).nullable(),
+  // #186: optional because a log written before the archive keys stays readable.
+  everListed: z.number().int().nullable().optional(),
+  mirror: z
+    .object({
+      missingFromDisk: gapSchema,
+      extraOnDisk: gapSchema,
+      retiredOnDisk: gapSchema.optional(),
+      retiredMissingFromDisk: gapSchema.optional(),
+    })
+    .nullable(),
 })
 
 const defectsSchema = z.object({
@@ -226,11 +260,27 @@ const reportSchema: z.ZodType<ParsedRunReport> = z
     // list fetch in `main.ts`, which `unavailableGalleryStats` in
     // `gallery-state.ts` encodes. A record where only one is `null` is not one
     // this repo wrote, and accepting it would open the door to a half-checked
-    // Run reading clean.
-    ({ gallery, defects }) =>
-      (gallery.mirror === null) === (defects.mirrorGap === null) &&
-      (gallery.mirror === null) === (defects.siteAssetFalsePositive === null),
-    { error: 'the Mirror gap and the Site asset check disagree about being checked' },
+    // Run reading clean. The archive keys are optional, but when a record
+    // carries one it must agree about being checked: `everListed` is `null`
+    // exactly when the Mirror was not checked, and the two retired buckets are
+    // recorded together (#186).
+    ({ gallery, defects }) => {
+      const checked = gallery.mirror !== null
+      const retiredRecorded =
+        gallery.mirror === null ||
+        (gallery.mirror.retiredOnDisk === undefined) ===
+          (gallery.mirror.retiredMissingFromDisk === undefined)
+      return (
+        checked === (defects.mirrorGap !== null) &&
+        checked === (defects.siteAssetFalsePositive !== null) &&
+        (gallery.everListed === undefined || checked === (gallery.everListed !== null)) &&
+        retiredRecorded
+      )
+    },
+    {
+      error:
+        'the Mirror gap, the Site asset check and the gallery counts disagree about being checked',
+    },
   )
 
 /** The log lines that mention a `run_report`, which the read and the check both start from. */

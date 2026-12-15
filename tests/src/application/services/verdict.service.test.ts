@@ -133,6 +133,7 @@ function writeState(config: LoadedConfig, runId: string): void {
   writeGalleryState(config.galleryStateFile, {
     version: 1,
     ids: [1011, 1012],
+    names: ['1011.jpg', '1012.jpg'],
     updatedAt: '2026-10-21T09:00:02.500Z',
     runId,
   })

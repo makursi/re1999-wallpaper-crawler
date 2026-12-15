@@ -1,9 +1,10 @@
 // ── The Gallery state file: the mechanism behind the cross-Run memory ──
 //
-// `src/core/gallery/gallery-state.ts` owns what the state means — the id set,
-// the merge and the mirror comparison. This module owns where it is kept: one
-// JSON file beside the Mirror (`images/.gallery-state.json`), read tolerantly
-// and written in the shape the state rule carries.
+// `src/core/gallery/gallery-state.ts` owns what the state means — the id and
+// name history, the merge and the five-bucket mirror comparison. This module
+// owns where it is kept: one JSON file beside the Mirror
+// (`images/.gallery-state.json`), read tolerantly and written in the shape the
+// state rule carries.
 //
 // The reading is deliberately forgiving: a missing file, an unreadable one, or
 // one written by a superseded version all mean "no usable record yet", and the
@@ -25,6 +26,9 @@ import { writeFileAtomically } from './atomic-write.js'
 const stateSchema = z.object({
   version: z.literal(GALLERY_STATE_VERSION),
   ids: z.array(z.number().int()),
+  // Optional: a state file written before #186 has no names and reads as none,
+  // so the record needs no version bump.
+  names: z.array(z.string()).optional(),
   updatedAt: z.string(),
   runId: z.string(),
 })
@@ -36,7 +40,7 @@ const stateSchema = z.object({
 export function readGalleryState(file: string): GalleryState | null {
   try {
     const parsed = stateSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')))
-    return parsed.success ? parsed.data : null
+    return parsed.success ? { ...parsed.data, names: parsed.data.names ?? [] } : null
   } catch {
     return null
   }

@@ -212,9 +212,12 @@ describe('buildRunReport', () => {
     newSinceLastRun: 36,
     newFiles: ['1012.jpg'],
     firstRun: false,
+    everListed: 1001,
     mirror: {
       missingFromDisk: { count: 1, files: ['1011.jpg'] },
       extraOnDisk: { count: 0, files: [] },
+      retiredOnDisk: { count: 0, files: [] },
+      retiredMissingFromDisk: { count: 0, files: [] },
     },
   }
   it('computes duration and passes through discovery, download and gallery metrics', () => {
@@ -263,11 +266,13 @@ describe('buildRunReport', () => {
         newSinceLastRun: null,
         newFiles: [],
         firstRun: false,
+        everListed: null,
         mirror: null,
       },
       siteAssetFalsePositive: null,
     })
     expect(report.gallery.officialTotal).toBeNull()
+    expect(report.gallery.everListed).toBeNull()
     expect(report.defects.gallerySourceUnavailable).toBe(true)
     expect(report.defects.mirrorGap).toBeNull()
     // Not checked is not the same as checked-and-clean.
@@ -282,5 +287,40 @@ describe('buildRunReport', () => {
       siteAssetFalsePositive: [],
     })
     expect(report.defects.emptyResult).toBe(true)
+  })
+
+  it('writes the ever-listed count and retired buckets as a subset of extraOnDisk', () => {
+    const retiredGallery: GalleryStats = {
+      officialTotal: 2,
+      newSinceLastRun: 0,
+      newFiles: [],
+      firstRun: false,
+      everListed: 4,
+      mirror: {
+        missingFromDisk: { count: 0, files: [] },
+        extraOnDisk: { count: 2, files: ['retired.jpg', 'stray.jpg'] },
+        retiredOnDisk: { count: 1, files: ['retired.jpg'] },
+        retiredMissingFromDisk: { count: 1, files: ['gone.jpg'] },
+      },
+    }
+
+    const report = buildRunReport(meta, '2026-08-06T10:05:30.500Z', {
+      discovery,
+      metrics,
+      gallery: retiredGallery,
+      siteAssetFalsePositive: [],
+    })
+
+    expect(report.gallery.everListed).toBe(4)
+    expect(report.gallery.mirror?.retiredOnDisk).toEqual({
+      count: 1,
+      files: ['retired.jpg'],
+    })
+    expect(report.gallery.mirror?.retiredMissingFromDisk).toEqual({
+      count: 1,
+      files: ['gone.jpg'],
+    })
+    // `mirrorGap.extra` keeps counting every extra file, retired or unknown.
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
   })
 })

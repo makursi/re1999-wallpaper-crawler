@@ -182,6 +182,8 @@ describe('the temporary file from the Mirror’s side', () => {
     expect(stats.mirror).toEqual({
       missingFromDisk: { count: 0, files: [] },
       extraOnDisk: { count: 0, files: [] },
+      retiredOnDisk: { count: 0, files: [] },
+      retiredMissingFromDisk: { count: 0, files: [] },
     })
   })
 

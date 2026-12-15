@@ -1185,6 +1185,33 @@
 
 ---
 
+### 2026-12-15 — Mirror 是一份档案：状态记住文件名，退役与未知分开（spec #185 / 票 #186）
+
+**触因**：2026-12-15T06-16-13 的 Run（#183 后首次对真站点）发现 `images/` 里有三个当前清单不命名的文件，owner 确认是官方已下架壁纸；更早的 2026-10-07 到 2026-10-18，清单从 1001 条变成 1010 条，期间新增 12 条、ids 978–980 被下架，三个文件仍在盘上且完整，此后每轮都报 `extra: 3`。旧报告把退役的官方图与陌生文件一起叫 `extra`，Gallery state 又只记 ids 不记文件名，于是「这个文件曾被官方列过吗」在程序自己的记录里没有答案。`#185` 把 Mirror 定为「官网曾列出过的所有壁纸的档案」，#186 落地状态名字、五桶与报告键；判词（clean-when-retired）归 #187、owner 的 `asserted` 字段归 #188，本票不改判词、不加该字段。
+
+**决策**：
+
+- **状态加 `names`，ids 语义不变**：`names` 是每个官方清单出现过的文件名，去重、排序、按并集增长、永不修剪；它和 ids 一起由 `mergeGalleryStats` 写回，状态仍是经原子写的单 JSON 文件。读侧 `names` 可选，缺字段的旧状态读作 `names: []`，不升 `GALLERY_STATE_VERSION`；非法形状仍读作「还没有可用记录」。名字不是从 id 推出来的：实测 1001 个名字里 625 个不以条目 id 开头。`asserted` 形状（owner 一次性手工编辑、每次 Run 原样保留、仍计数仍归类为 retired，不是忽略列表）写进设计笔记与 ADR 0027，字段本身留给 #188。
+- **五桶一处算**：`classifyMirror` 从当天清单、状态的历史名字与 Mirror 的完整文件一次算出 listed present / listed missing / retired present / retired absent / unknown 五桶；`mergeGalleryStats` 只从这五桶拼统计值。四条账恒等式由测试钉住：盘上文件 = listed present + retired present + unknown；当天清单 = listed present + listed missing；ever listed = listed present + listed missing + retired present + retired absent；extra = retired present + unknown。`missingFromDisk`、`extraOnDisk` 与 `defects.mirrorGap` 定义不变（extra 仍是当天清单不命名的全部完整文件），unknown 刻意不做报告键，就是 extra 减去 retiredOnDisk；不加 defect 类。
+- **报告加三个可选键**：`gallery.everListed`、`gallery.mirror.retiredOnDisk`、`gallery.mirror.retiredMissingFromDisk` 由 writer 写出；清单不可用时 `everListed` 是 `null`（未检查，不是 0）。reader 的 schema 把三键都设为可选，旧日志照读并仍产生原来的判词；同时把不变量补全：`everListed` 的 null 与 Mirror gap 的 null 绑定，两个 retired 桶要么都在要么都不在。`#186` 的判词保留原义：extra 仍读作 `explained`，`clean` 只在每个 extra 都是 retired 时成立留给 #187。
+- **记录**：`docs/notes/gallery-archive.md` 按问题 / 已定 / 开放 / 被否四段落整棵决策树（含 owner assertion 与被否的数据库、删除或移动退役文件、从文件名推 id、手工忽略列表、把 extraOnDisk 收窄或加 unknown 键、修剪 names 历史、新增 defect 类）；ADR 0027 `the-mirror-is-an-archive` 记下「Mirror 是档案而非今日快照」并进索引；`CONTEXT.md` 改 `Mirror` / `Mirror gap` / `Gallery state` / `Run report`，新增 `Retired entry` / `Unknown file` / `Ever listed`；runbook 读新键与「extra 减去 retiredOnDisk 才是 unknown」；architecture 的模块行、数据目录段、e2e 测试行与 CONTEXT-MAP 的所有权 / 关系句同步。没有新配置键，没有数据布局版本变化，没有移动或删除任何文件。
+
+**验证**：
+
+- 先红后绿（TDD）：只加测试、未改实现时跑 7 个相关测试文件，**5 failed | 2 passed，16 failed | 66 passed（82 条）**。红的失败行包括：`TypeError: classifyMirror is not a function`；`state.names` 与 `stats.everListed` 为 `undefined`、`stats.mirror` 缺两个 retired 桶；`readGalleryState` 丢掉 `names` 且旧状态没有 `names: []`；report reader 把新键剥掉（`expected undefined to be 1010`）且没拒收 `everListed` 与 Mirror gap 不一致的报告；gallery-state / atomic-write 的精确 `mirror` 断言缺新键。端到端新用例先跑 **1 failed | 11 skipped**，失败行 `expected undefined to be 3`（`report.gallery.everListed`），且写出的 state 还没有 names。
+- 实现后同一组 **7 files / 82 tests** 全绿；端到端新用例 **1 passed | 11 skipped**，随后全套 e2e 12/12 全绿。旧日志兼容断言（`run-log.test.ts` 的 `keeps reading a log written before the archive keys existed` 与 `list-run-report.test.ts` 读旧 fixture）在改动前就是绿的：它们是兼容性护栏，不伪造红。
+- 四件套：`pnpm fmt:check` 通过（74 files）、`pnpm lint` 0 warning 0 error（66 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **31 files / 329 tests** 全绿（基线 31 files / 319 tests，新增 10 条：gallery-state 3、report 1、run-log 3、gallery-state-file 1、list-run-report 1、e2e 1）。
+- 没有做的：没有真跑 2 GB 级 Run；没有 `asserted` 字段（#188）；没有 clean-when-retired 判词（#187）；没有读已存在文件的字节，也没有按内容去重。
+
+**教训**：
+
+- **名字历史是档案的凭据，不是缓存。** 只有按并集增长、永不修剪，走失的文件名才会回到 unknown 桶——那正是这次决定要消掉的失败；旧状态缺字段读作空，才不用为了加名字升版本。
+- **一套账要在一处算。** 五桶只由 `classifyMirror` 产出，`merge`、报告与 e2e 才可能互相对账；unknown 作为 extra 的余数而不是第四个键，既保住旧键的含义，也让「这文件是什么」变成一次减法。
+- **新增可选报告键要连同不变量一起写。** `everListed` 的 null 与 Mirror gap 的 null 绑定、两个 retired 桶同进同退，都是 reader 的事；只写 writer 的键，verdict 看不到，旧日志也守不住。
+- **已定的后续票写进记录，不要半落地进代码。** owner 的 assertion 与 clean-when-retired 都在设计笔记和 ADR 里写清形状与理由，但 #186 的代码不加字段、不改判词、不伪造未来的绿；范围因此可审、后续票按同一棵树实现。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

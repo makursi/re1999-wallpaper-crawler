@@ -41,6 +41,7 @@ import { newestRunLogPath } from '../../../../src/core/run-log-file.js'
 import { wallpaperNameOf } from '../../../../src/core/wallpaper-url.js'
 import { GALLERY_LIST_PATH } from '../../../../src/infrastructure/config/config-read.js'
 import { DATA_LAYOUT_VERSION } from '../../../../src/infrastructure/storage/data-layout.js'
+import { readGalleryState } from '../../../../src/infrastructure/storage/gallery-state-file.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..')
 /** The one command: `pnpm wallpaper <run|check>` runs this script with the subcommand. */
@@ -735,6 +736,86 @@ describe('the wallpaper command as a real process', () => {
     expect(outcome.output).toContain(`Run id : ${FIXTURE_RUN_ID}`)
     expect(outcome.output).toContain('Verdict : clean')
     expect(outcome.output).toContain('Run report : present')
+  }, 120_000)
+})
+
+describe('the Mirror as an archive (#186)', () => {
+  it('tells a retired file from an unknown file in the report', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-archive-')
+    const imagesDir = path.join(dataRoot, 'images')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    const retiredName = '978_retired.jpg'
+    const unknownName = 'stray.jpg'
+    fs.writeFileSync(path.join(imagesDir, retiredName), JPEG_ONE_PIXEL)
+    fs.writeFileSync(path.join(imagesDir, unknownName), PNG_ONE_PIXEL)
+    const previousIds = [978, ...WALLPAPERS.map(wallpaper => wallpaper.id)].toSorted(
+      (a, b) => a - b,
+    )
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: previousIds,
+        names: [retiredName],
+        updatedAt: '2026-12-14T00:10:00.000Z',
+        runId: '2026-12-14T00-00-00',
+      })}\n`,
+    )
+
+    // The stub list names the two Wallpapers and neither seeded file: the
+    // retired name is known only from the state's name history, and the
+    // stranger has never been listed at all.
+    const stub = await startStub()
+    const outcome = await runCommand(
+      ['run'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'child-output.log'),
+    )
+    if (outcome.code !== 0) {
+      throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+    }
+
+    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+    const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+    if (report === null) {
+      throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+    }
+
+    expect(report.gallery.everListed).toBe(3)
+    expect(report.gallery.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: {
+        count: 2,
+        files: [retiredName, unknownName].toSorted(),
+      },
+      retiredOnDisk: { count: 1, files: [retiredName] },
+      retiredMissingFromDisk: { count: 0, files: [] },
+    })
+    // `extraOnDisk` and `mirrorGap.extra` still count both files together;
+    // `retiredOnDisk` names the one that is official art, leaving the other
+    // as the unknown remainder.
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
+    expect(
+      report.gallery.mirror?.extraOnDisk.files.filter(
+        name => !report.gallery.mirror?.retiredOnDisk?.files.includes(name),
+      ),
+    ).toEqual([unknownName])
+
+    // The state carried both old and new names forward, and nothing was moved
+    // or deleted from the Mirror by the classification.
+    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    expect(state?.names).toEqual(
+      [...WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)), retiredName].toSorted(),
+    )
+    expect(state?.ids).toEqual(previousIds)
+    expect(fs.readFileSync(path.join(imagesDir, retiredName))).toEqual(JPEG_ONE_PIXEL)
+    expect(fs.readFileSync(path.join(imagesDir, unknownName))).toEqual(PNG_ONE_PIXEL)
   }, 120_000)
 })
 

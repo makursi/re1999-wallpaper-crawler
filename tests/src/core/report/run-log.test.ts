@@ -89,9 +89,12 @@ function report(over: Partial<RunReport> = {}): RunReport {
       newSinceLastRun: NEW_FILES.length,
       newFiles: NEW_FILES,
       firstRun: false,
+      everListed: 1010,
       mirror: {
         missingFromDisk: { count: 0, files: [] },
         extraOnDisk: { count: 0, files: [] },
+        retiredOnDisk: { count: 0, files: [] },
+        retiredMissingFromDisk: { count: 0, files: [] },
       },
     },
     defects: defects(),
@@ -126,6 +129,7 @@ function stateOf(over: Partial<GalleryState> = {}): GalleryState {
   return {
     version: 1,
     ids: [1012, 1013],
+    names: ['1012.jpg', '1013.jpg'],
     updatedAt: '2026-10-18T01:07:09.045Z',
     runId: RUN_ID,
     ...over,
@@ -140,6 +144,7 @@ function unchecked(over: Partial<RunReport> = {}): RunReport {
       newSinceLastRun: null,
       newFiles: [],
       firstRun: false,
+      everListed: null,
       mirror: null,
     },
     defects: defects({ mirrorGap: null, siteAssetFalsePositive: null }),
@@ -196,6 +201,47 @@ describe('parseRunReport', () => {
     expect(parsed).not.toHaveProperty('siteAssets')
     expect(parsed?.defects).not.toHaveProperty('discoveryLeak')
     expect(parsed?.discovery).not.toHaveProperty('coverage')
+  })
+
+  it('reads the ever-listed count and the retired buckets a new report carries', () => {
+    const record = report()
+    const parsed = parseRunReport([metaLine(RUN_ID), reportLine(record)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.gallery.everListed).toBe(record.gallery.everListed)
+    expect(parsed?.gallery.mirror?.retiredOnDisk).toEqual(record.gallery.mirror?.retiredOnDisk)
+    expect(parsed?.gallery.mirror?.retiredMissingFromDisk).toEqual(
+      record.gallery.mirror?.retiredMissingFromDisk,
+    )
+  })
+
+  it('keeps reading a log written before the archive keys existed', () => {
+    const base = report()
+    const legacy = {
+      ...base,
+      gallery: {
+        officialTotal: base.gallery.officialTotal,
+        newSinceLastRun: base.gallery.newSinceLastRun,
+        newFiles: base.gallery.newFiles,
+        firstRun: base.gallery.firstRun,
+        mirror: {
+          missingFromDisk: { count: 0, files: [] },
+          extraOnDisk: { count: 2, files: ['retired.jpg', 'stray.jpg'] },
+        },
+      },
+      defects: defects({ mirrorGap: { missing: 0, extra: 2 } }),
+    }
+    const parsed = parseRunReport([metaLine(RUN_ID), JSON.stringify(legacy)].join(EOL))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed?.gallery).not.toHaveProperty('everListed')
+    expect(parsed?.gallery.mirror).not.toHaveProperty('retiredOnDisk')
+    expect(parsed?.gallery.mirror).not.toHaveProperty('retiredMissingFromDisk')
+
+    // The old log still yields the verdict it always produced.
+    const verdict = assessRun(parsed, stateOf(), present)
+    expect(verdict.verdict).toBe('explained')
+    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
   })
 
   it('reads a failure that carries its class and a group grouped by that class', () => {
@@ -534,6 +580,31 @@ describe('assessRun', () => {
     // One of the pair `null` and the other not is a record this repo never
     // writes; accepting it could let a half-checked Run read clean.
     expect(parseRunReport(reportLine(report({ defects: defects({ mirrorGap: null }) })))).toBeNull()
+  })
+
+  it('refuses a report whose ever-listed count or retired buckets disagree about being checked', () => {
+    const checked = report()
+    const checkedMirror = checked.gallery.mirror
+    if (checkedMirror === null) throw new Error('the report helper must carry a Mirror check')
+
+    const uncheckedCount = {
+      ...checked,
+      gallery: { ...checked.gallery, everListed: null },
+    }
+    expect(parseRunReport(reportLine(uncheckedCount))).toBeNull()
+
+    const oneSided = {
+      ...checked,
+      gallery: {
+        ...checked.gallery,
+        mirror: {
+          missingFromDisk: checkedMirror.missingFromDisk,
+          extraOnDisk: checkedMirror.extraOnDisk,
+          retiredOnDisk: checkedMirror.retiredOnDisk,
+        },
+      },
+    }
+    expect(parseRunReport(reportLine(oneSided))).toBeNull()
   })
 
   it.each<[string, RunDefects]>([
