@@ -24,6 +24,15 @@
 // covers the body; the abort ends the attempt. A failed download carries its
 // class: `timeout` when the deadline aborted it, `http` when the site answered
 // with a failing status, `network` when the request rejected or the write failed.
+//
+// A transient failure gets exactly one more attempt (#180): a 403 (escalating
+// the browser headers), a 5xx, a rejected request and the deadline's abort are
+// retried once, immediately, so at most two attempts run per download. A 404, a
+// 410, any other 4xx, a body that is not an image and a failed write are not
+// retried: the next Run is their retry. A failed outcome after the retry carries
+// `retried` whatever its class, which is what the report counts as a persistent
+// failure. The worst case for one download is two budgets when the failure is a
+// timeout, because each attempt has its own deadline.
 
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
@@ -106,7 +115,7 @@ export class DownloadTimeoutError extends Error {
 //
 // The real client is undici's `fetch`, constructed by the composition root in
 // `src/infrastructure/http/`; a test passes a fake so the download contract
-// (headers, the 403 retry, the deadline's signal, the outcome shape) is proved
+// (headers, the transient retry, the deadline's signal, the outcome shape) is proved
 // without a socket. This module imports no HTTP library: it receives the client
 // it calls. The shape is the smallest part of `fetch` this module uses.
 
@@ -219,92 +228,196 @@ function bytesOnDisk(file: string): number | null {
 //
 // No session: the Gallery list and the CDN both answer anonymously (ADR 0006),
 // so a download carries no Cookie header and has no browser to borrow one from
-// (#76). The 403 retry stays — it is the CDN's header policy, not auth.
+// (#76). The retry stays — the 403's header escalation is the CDN's header
+// policy, not auth — and since #180 it is a branch of the one retry rule rather
+// than a mechanism of its own.
+
+/** The headers an attempt sends: the site's two, plus the browser's on a 403 retry. */
+function headersFor(site: DownloadSite, escalate: boolean): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': site.userAgent,
+    Referer: site.baseOrigin,
+  }
+  if (escalate) {
+    Object.assign(headers, {
+      Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'Sec-Fetch-Dest': 'image',
+      'Sec-Fetch-Mode': 'no-cors',
+      'Sec-Fetch-Site': 'cross-site',
+    })
+  }
+  return headers
+}
+
+/**
+ * One attempt's failure, tagged with the phase it failed in. The retry rule reads
+ * the tag, not the error's shape: a failure of the request may be transient,
+ * while once the bytes are in hand a refusal — a failed write, or the image check
+ * #181 adds — is permanent for this Run.
+ */
+class DownloadAttemptError extends Error {
+  constructor(
+    readonly phase: 'request' | 'commit',
+    readonly cause: unknown,
+  ) {
+    super(String(cause))
+  }
+}
+
+/**
+ * One attempt: one request and, if it answers, one commit. Each attempt has its
+ * own controller and its own deadline, so the retry can never inherit the first
+ * attempt's spent budget.
+ */
+async function attemptDownload(
+  url: string,
+  dest: string,
+  { site, fetchImpl, writeFile }: DownloadMechanisms,
+  escalateHeaders: boolean,
+): Promise<{ status: number }> {
+  // One controller per attempt serves both phases: the header budget while
+  // waiting for the response, then the body budget re-armed once the response's
+  // length is known. `armDeadline` replaces the timer rather than adding one, and
+  // the attempt clears it in its `finally`, so no timer outlives an attempt — not
+  // even the one the retry replaces.
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let armedBudgetMs = 0
+  // A request-phase failure may be transient; a commit-phase failure never is,
+  // because the bytes are already in hand.
+  let phase: 'request' | 'commit' = 'request'
+
+  const clearDeadline = (): void => {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+  }
+  const armDeadline = (budgetMs: number): void => {
+    clearDeadline()
+    armedBudgetMs = budgetMs
+    timer = setTimeout(() => controller.abort(new DownloadTimeoutError(budgetMs)), budgetMs)
+  }
+
+  try {
+    // The header phase has no length to derive a budget from yet, so it uses the
+    // no-length cap.
+    armDeadline(NO_LENGTH_DOWNLOAD_BUDGET_MS)
+    const response = await fetchImpl(url, {
+      headers: headersFor(site, escalateHeaders),
+      redirect: 'follow',
+      signal: controller.signal,
+    })
+
+    if (!response.ok) throw new HttpError(response.status)
+
+    // The length is known now: replace the header budget with the body's. This is
+    // the phase a slow drip cannot survive and the one the client's per-chunk
+    // idle timer never catches.
+    armDeadline(downloadBudgetMs(declaredLengthOf(response)))
+    const payload = await response.arrayBuffer()
+
+    // The bytes are in hand: from here on a failure is the commit's, never the
+    // connection's. A second request could not help — the next Run is this
+    // failure's retry — so the phase tag keeps the rule from resending it (#180).
+    phase = 'commit'
+    // The final name is the mechanism's to create: a write that fails commits
+    // nothing, so the final name keeps what it held — nothing, or the empty file
+    // the repair was about — and a temporary file may remain. Nothing here may
+    // touch the final name.
+    writeFile(dest, Buffer.from(payload))
+    return { status: response.status }
+  } catch (error) {
+    // An abort during the request is the deadline running out. The client may
+    // reject with an `AbortError` of its own, so the signal decides, not the
+    // error's shape.
+    if (phase === 'request' && controller.signal.aborted) {
+      throw new DownloadAttemptError(phase, new DownloadTimeoutError(armedBudgetMs))
+    }
+    throw new DownloadAttemptError(phase, error)
+  } finally {
+    clearDeadline()
+  }
+}
+
+/** What the one retry rule decides for a failed attempt: whether, and with which headers. */
+interface RetryDecision {
+  retry: boolean
+  /** The 403 is the only class whose retry escalates the headers. */
+  escalateHeaders: boolean
+}
+
+const NO_RETRY: RetryDecision = { retry: false, escalateHeaders: false }
+
+/**
+ * The retry rule (#180): one more attempt after a transient failure, and only
+ * after those. The four classes are the ones a second connection can plausibly
+ * fix: a 403 (whose retry escalates the browser headers), any 5xx, a rejected
+ * request and the deadline's abort. Everything else — any other 4xx, a body that
+ * is not an image, a failed write — fails once, because the next Run is its retry.
+ */
+function retryDecisionFor(failure: DownloadAttemptError): RetryDecision {
+  // Once the bytes are in hand the attempt is past the connection: a failure
+  // there is not the kind a second request would fix.
+  if (failure.phase === 'commit') return NO_RETRY
+
+  const error = failure.cause
+  if (error instanceof DownloadTimeoutError) return { retry: true, escalateHeaders: false }
+  if (error instanceof HttpError) {
+    if (error.status === 403) return { retry: true, escalateHeaders: true }
+    // Any 5xx is transient: the site answered, but not with an answer.
+    if (error.status >= 500) return { retry: true, escalateHeaders: false }
+    return NO_RETRY
+  }
+  // Not a status and not the deadline: the request itself rejected, which is the
+  // class the retry is for.
+  return { retry: true, escalateHeaders: false }
+}
+
+/**
+ * A download that failed, and whether the one retry was tried. `downloadFile`
+ * owns the rule, so its caller reads `retried` rather than reconstructing it from
+ * a status (#180).
+ */
+class DownloadError extends Error {
+  constructor(
+    readonly cause: unknown,
+    readonly retried: boolean,
+  ) {
+    super(String(cause), { cause })
+  }
+}
+
+/** An attempt always throws this; the wrapper is a safety net for anything else. */
+function attemptErrorOf(error: unknown): DownloadAttemptError {
+  return error instanceof DownloadAttemptError ? error : new DownloadAttemptError('request', error)
+}
 
 export async function downloadFile(
   url: string,
   dest: string,
-  { site, fetchImpl, writeFile }: DownloadMechanisms,
+  mechanisms: DownloadMechanisms,
 ): Promise<{ status: number; retried: boolean }> {
-  async function doRequest(retry: boolean): Promise<{ status: number; retried: boolean }> {
-    const headers: Record<string, string> = {
-      'User-Agent': site.userAgent,
-      Referer: site.baseOrigin,
-    }
+  try {
+    const { status } = await attemptDownload(url, dest, mechanisms, false)
+    return { status, retried: false }
+  } catch (firstError) {
+    const failure = attemptErrorOf(firstError)
+    const decision = retryDecisionFor(failure)
+    // Not transient, or there is nothing left to try: the failed outcome carries
+    // the class and no `retried`.
+    if (!decision.retry) throw new DownloadError(failure.cause, false)
 
-    if (retry) {
-      Object.assign(headers, {
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'Sec-Fetch-Dest': 'image',
-        'Sec-Fetch-Mode': 'no-cors',
-        'Sec-Fetch-Site': 'cross-site',
-      })
-    }
-
-    // One controller per attempt serves both phases: the header budget while
-    // waiting for the response, then the body budget re-armed once the response's
-    // length is known. `armDeadline` replaces the timer rather than adding one,
-    // and the attempt clears it in its `finally`, so no timer outlives a
-    // download — not even the one a 403 retry replaces.
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let armedBudgetMs = 0
-
-    const clearDeadline = (): void => {
-      if (timer === undefined) return
-      clearTimeout(timer)
-      timer = undefined
-    }
-    const armDeadline = (budgetMs: number): void => {
-      clearDeadline()
-      armedBudgetMs = budgetMs
-      timer = setTimeout(() => controller.abort(new DownloadTimeoutError(budgetMs)), budgetMs)
-    }
-
+    // One more attempt, immediately: the value of the retry is "this time the
+    // connection held", not "the server recovered after a wait", and a Run of a
+    // thousand files cannot afford to sleep. A failure of this attempt is final.
     try {
-      // The header phase has no length to derive a budget from yet, so it uses
-      // the no-length cap.
-      armDeadline(NO_LENGTH_DOWNLOAD_BUDGET_MS)
-      const response = await fetchImpl(url, {
-        headers,
-        redirect: 'follow',
-        signal: controller.signal,
-      })
-
-      if (response.status === 403 && !retry) {
-        clearDeadline()
-        return await doRequest(true)
-      }
-
-      if (!response.ok) {
-        throw new HttpError(response.status)
-      }
-
-      // The length is known now: replace the header budget with the body's. This
-      // is the phase a slow drip cannot survive and the one the client's
-      // per-chunk idle timer never catches.
-      armDeadline(downloadBudgetMs(declaredLengthOf(response)))
-      const payload = await response.arrayBuffer()
-
-      // The final name is the mechanism's to create: a write that fails commits
-      // nothing, so the final name keeps what it held — nothing, or the empty
-      // file the repair was about — and a temporary file may remain. Nothing
-      // here may touch the final name.
-      writeFile(dest, Buffer.from(payload))
-      return { status: response.status, retried: retry }
-    } catch (error) {
-      // An abort during either phase is the deadline running out. The client may
-      // reject with an `AbortError` of its own, so the signal decides, not the
-      // error's shape.
-      if (controller.signal.aborted) throw new DownloadTimeoutError(armedBudgetMs)
-      throw error
-    } finally {
-      clearDeadline()
+      const { status } = await attemptDownload(url, dest, mechanisms, decision.escalateHeaders)
+      return { status, retried: true }
+    } catch (secondError) {
+      throw new DownloadError(attemptErrorOf(secondError).cause, true)
     }
   }
-
-  return doRequest(false)
 }
 
 /**
@@ -360,16 +473,20 @@ export async function downloadOne(
       bytes,
     }
   } catch (err) {
-    const status = err instanceof HttpError ? err.status : undefined
+    const failure = err instanceof DownloadError ? err : new DownloadError(err, false)
+    const cause = failure.cause
+    const status = cause instanceof HttpError ? cause.status : undefined
     return {
       kind: 'failed',
       url: absUrl,
       filename,
-      reason: String(err),
-      class: failureClassOf(err),
+      reason: String(cause),
+      class: failureClassOf(cause),
       status,
-      // a failed 403 means the retry was attempted and still failed
-      retried: status === 403 ? true : undefined,
+      // `retried` keeps its meaning — a second attempt was made — and a failed
+      // outcome after the retry carries it whatever its class, so the report's
+      // `persistentFailures` counts a 5xx, a timeout and a rejected request too.
+      retried: failure.retried || undefined,
       durationMs: Date.now() - start,
     }
   }

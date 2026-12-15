@@ -1072,6 +1072,44 @@
 
 ---
 
+### 2026-12-15 — 瞬时失败各得一次重试：一条规则，403 只是升级头部的那一支（spec #176 / 票 #180）
+
+**触因**：只有 403 会被重试，而一个被重置的连接、一个 503、一个再也没读完的下载都直接把这个文件判给整轮 Run——文件没丢（什么都没写），但报告说失败，owner 唯一的重试是再跑一轮。spec #176 把下载的三条承诺加上第四问「报告说不说得出哪种失败」拆成 #178–#181：#178 给了失败类别，#179 给每次尝试一个由声明长度导出的截止，本票把唯一那次重试扩到四类瞬时失败，并把 403 的头部升级降成这条规则里的一个分支，而不是第二个机制。
+
+**决策**：
+
+- **一条规则，四类瞬时失败**（#180）：403、5xx（500/502/503/504，按「任何 5xx」）、被拒绝的请求与超时各得一次立即重试，每个下载最多两次尝试，第二遍失败即终局；404、410、其他 4xx、不是图片的 body 与失败的写不重试——下一次 Run 就是它们的重试。无退避：重试的价值是「这次连接住了」，不是「服务器等会儿会好」，一千个文件的 Run 付不起 sleep。
+- **403 的头部升级是一个 `escalateHeaders` 分支**。`headersFor(site, escalate)` 是唯一的头部策略；`retryDecisionFor` 是唯一的判据，403 是唯一返回 `escalateHeaders: true` 的类别，其他类别重发第一遍的头。旧代码里「403 且未重试就递归」的那条路径删除；两个机制并存会让下一次扩展重试漏掉其中一个。
+- **判据按尝试的阶段，而不是按错误类别**。一次尝试被标成 `request` 与 `commit` 两个阶段：读完 body 之后写文件（以及 #181 将加的图片检查）都落在 `commit`，那里的任何失败都不重试。于是「未知错误 = 网络错误 = 可重试」的兜底再也不会把新类别（如 `not-an-image`）误重试，#181 落地时不必再教规则认识它。
+- **`retried` 的含义不变，但不再由 403 反推**。`downloadFile` 仍返回 `{ status, retried }`；失败结果由带 `retried` 的终局错误携带，`downloadOne` 解包后 `retried: failure.retried || undefined`——重试过的 5xx、超时与被拒绝的请求都带 `retried: true`，报告的 `persistentFailures` 因此不再只数 403。成功结果在重试后同样 `retried: true`；outcome 形状与 `classifyOutcomes` 读到的键不变。
+- **每次尝试有自己的 controller 与截止**。`attemptDownload` 内建 controller/timer，重试调用它两次，所以每遍都从自己的头预算开始，再按声明长度换体预算；一个下载在超时下的最坏成本是两次预算（平顶各 5 分钟时 10 分钟，声明长度时是 2 × 60 s..600 s）。
+- **记录**：`CONTEXT.md` 的 `403 retry` 改名 `Transient retry`，`Run 稳定性`、`Download` 词条与下载管线第 2 步同步；runbook 的 `rescueRate`、失败条目的 `retried`、`persistentFailures`、defect 读法与优化线索改按新名与更宽类别；`README.md` 结构第 3 步、`AGENTS.md` 的 gotcha、架构树的 download 行、`run.service.ts` 与 `http.ts` 的模块头、`docs/notes/bounded-downloads.md` 的最坏情况与改名段一起改。不加 ADR，不加配置键，不加报告键，不改读取器。
+- **被否决的**：保留独立的 403 重试机制与旧名；重试之间退避或把重试预算做得大于一次；按 `status === 403` 在 `downloadOne` 反推「重试过」；重试 404/410、非图片或失败的写；为截止、速率或重试次数加配置键。理由见设计笔记与文末速查表（本轮给「按 status 反推」补一行）。
+
+**验证**：
+
+- 先红后绿（TDD）：只加/改测试、未改实现时跑 `tests/src/core/download/download.test.ts`，**12 failed | 20 passed**（32 条）。红的失败行：
+  - `downloadFile > retries a 5xx once and resends the first attempt’s headers`（`Error: HTTP 503` 抛自 `src/core/download/download.ts:281`——旧代码不重试）；`treats a 500/502/503/504 as transient and gives it one more attempt` 同因（四条）。
+  - `the transient retry (#180) > retries a timeout once and the second attempt can rescue it`（`:398`，`AssertionError: expected 1 to be 2`——旧代码只请求一次）。
+  - `downloadOne > retries a rejected request once and reports the rescue`（`:567`，`expected 1 to be 2`）；`reports a rejected request that failed both attempts as network with retried`（`:590`，`expected 1 to be 2`）；`reports a 5xx that failed both attempts as http with retried`（`:529`，`expected [ { …(2) } ] to have a length of 2 but got 1`）。
+  - `the download deadline (#179) > fails a request that never answers with class timeout and leaves no file`（`:309`，`- "durationMs": 600000` / `+ 300000`、`- "retried": true` / `+ "retried": undefined`）；`re-arms the body budget from the length the response declares`（`:363`，`expected [ AbortSignal { aborted: true } ] to have a length of 2 but got 1`）；`downloadBatch > finishes a batch in which one download never answers`（`:706`，`- "retried": true` / `+ undefined`）。
+  - 改动前就是绿的护栏（没有为它们伪造红）：第二遍 403 不再重试（既有用例 2 次调用）、404/410 各一次调用、失败的写只调用一次写函数。
+- 实现后同一文件 **32/32 绿**，71 ms；接线全部用 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `advanceTimersByTimeAsync`，没有一条测试等真实计时器；fake `Date` 让「两次预算」成为 `durationMs: 600000`（两遍平顶各 300 s）与 `2 * 81_920` 的断言。
+- 四件套：`pnpm fmt:check` 通过（68 files）、`pnpm lint` 0 warning 0 error（60 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 278 tests**（基线 28 / 268，新增 10 条）。
+- 既有断言未被削弱：只改了几条被行为变化推翻的期望——`classifies a rejected request … with no retry`（旧规则 1 次调用，新规则必须 2 次）与 #179 的三条截止用例（每遍各有预算，时长翻倍、`retried: true`）；`data-cycle-survival.test.ts` 的假响应与 403 重试、跳过、修复告警、class 分类的断言原样通过。
+- 没有做的：没有真跑一次 2 GB 级 Run；#181 的图像检查未在本分支实现（本票只保证 commit 阶段的失败不会被重试）。
+
+**教训**：
+
+- **重试要按「阶段」判定，不是按「错误类」判定。** 「未知错误 = 网络错误 = 可重试」的兜底在下一次新增错误类时就是误重试的入口；把读完 body 之后标成 `commit`，规则从此不必认识每一个新类。
+- **`retried` 的决定权属于重试规则的拥有者。** 用 `status === 403` 反推「重试过」是旧规则的窄读法；重试扩到四类后，被拒绝的请求、5xx 与超时都没有 403 状态，`persistentFailures` 会静默少算三类。
+- **每次尝试必须有自己的截止与 controller。** 共用一个会让第二遍继承第一遍已花掉的预算，最坏情况就不再是两次预算。
+- **头部升级要降成规则的一个分支。** 两个重试机制并存时，下一次扩展会漏掉一个；一个布尔让「哪一类升级头部」只有一个答案。
+- **先绿的护栏也要留下。** 第二遍 403、404/410 与失败写的用例在改动前就绿，它们证明规则没有扩过头。
+- **最坏情况的代价要写出来。** 停顿的成本从「一次预算」变成「两次预算」，报告里的 `timeout` 组从此可能代表两次尝试都失败。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |
@@ -1196,6 +1234,7 @@
 | 为失败类新增 defect 类或报告顶层键 | 失败条目已经装得下 class，旧日志必须继续可读；failureGroups 只多一种 class 组形状，报告形状不改 | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 读取器要求 class 必填 | 会让每一份 #178 之前的日志不可读；历史的可读性高于更严的 schema | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 保留独立的 403 重试机制与旧名 | #180 把重试扩到四类瞬时失败；403-only 的名字与第二个机制会描述一个比代码更窄的规则 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
+| 在 `downloadOne` 里按 `status === 403` 反推「重试过」 | 重试扩到四类后，被拒绝的请求、5xx 与超时都没有 403 状态，`persistentFailures` 会静默漏算三类；`retried` 必须由重试规则的拥有者携带 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
 | 合并 Gallery state 的写入来容纳并发 | 只补四个症状里的两个：共享的 Run 日志与 `runId` 对不上都还在，审计链仍是两份 Run 混在一起 | 2026-12-15 / #177 / #182 / docs/notes/concurrent-runs.md |
 | 给 Run 日志名加随机后缀以避开同秒碰撞 | 第二个 Run 被拒之后同秒碰撞不再发生；名字是两个读者与 verdict 共用的契约，为一个不再发生的情况改名不值 | 2026-12-15 / #182 |
 | 用锁文件表示占用，或给锁写过期的规则 | 崩溃留下的锁需要「多旧算旧」的判断，且程序不删除；操作系统对象随进程释放，没有可过期的对象 | 2026-12-15 / #182；2026-10-21 / #82 / ADR 0020 已否决锁文件 |
