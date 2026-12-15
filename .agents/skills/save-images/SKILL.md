@@ -111,9 +111,13 @@ Judge the report block by block:
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
   `download.rescueRate` = 403s rescued by retry, `download.failed`,
-  `download.statusHistogram`, `download.failureGroups`. An entry that was an
-  empty file before this Run appears as `ok`, not `skipped`, and the Run log
-  carries one untracked warning naming the files it repaired (#172).
+  `download.statusHistogram`, `download.failureGroups`. Each entry in
+  `download.failures` carries its `class`; `failureGroups` groups by `status`
+  when the failure had one and by `class` when it did not, so a rejected
+  request — `class: "network"`, no status — is countable there (#178). An entry
+  that was an empty file before this Run appears as `ok`, not `skipped`, and
+  the Run log carries one untracked warning naming the files it repaired
+  (#172).
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -190,11 +194,11 @@ Reading traps — the numbers that get misread:
   list. Aggregation beyond that is not yet automated.
 
 Optimization leads to look for: low `rescueRate` ⇒ retry/header policy;
-`failureGroups` dominated by one status ⇒ that status's handling; high
-`avgDownloadMs` ⇒ batch-size/parallelism tuning; `gallery.mirror.missingFromDisk`
-⇒ a Wallpaper we do not have (the list carries the URL, so a re-download is
-possible); `extraOnDisk` ⇒ junk or a retired entry; a list failure ⇒ the
-endpoint's availability/`pageSize`, not the render.
+`failureGroups` dominated by one status or class ⇒ that status's or class's
+handling; high `avgDownloadMs` ⇒ batch-size/parallelism tuning;
+`gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
+the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;
+a list failure ⇒ the endpoint's availability/`pageSize`, not the render.
 
 Accept the Run when no defect is reported, or record the decision for every
 defect (accept / re-run / investigate) so the log stays the audit trail.

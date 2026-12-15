@@ -23,12 +23,20 @@
 // it wrote; a report without them reads them as the retirement means: no leak
 // and no dropped Site asset, never "not checked" (only a `null` is that). The
 // verdict is three-state either way, and a defect an old log carries is still a
-// defect.
+// defect. A failure's class (#178) is likewise optional here: a log written
+// before it still reads, and its status-only failure groups still parse.
 
 import { z } from 'zod'
 
 import type { GalleryState } from '../gallery/gallery-state.js'
-import type { DiscoveryStats, RunReport } from './report.js'
+import { DOWNLOAD_FAILURE_CLASSES } from './report.js'
+import type {
+  DiscoveryStats,
+  DownloadFailure,
+  DownloadFailureClass,
+  DownloadMetrics,
+  RunReport,
+} from './report.js'
 
 /** The Discovery counters and `coverage` #161 retired: only an older log has them. */
 export interface RetiredDiscoveryStats {
@@ -49,15 +57,28 @@ export type RunDefects = RunReport['defects'] & {
 }
 
 /**
+ * A failure entry as a Run log may carry it: the current writer's shape, with
+ * the failure class optional because a log written before #178 lacks it.
+ */
+export type ParsedFailure = Omit<DownloadFailure, 'class'> & { class?: DownloadFailureClass }
+
+/** The report's download block as a log may carry it, with optional failure classes. */
+export type ParsedDownloadMetrics = Omit<DownloadMetrics, 'failures'> & {
+  failures: ParsedFailure[]
+}
+
+/**
  * A Run report as a Run log carries it: the current writer's shape plus the keys
  * an older log still has (#161). The retired keys are optional because a new
  * report does not write them; their absence reads as the retirement says — no
  * leak and no Site asset section — never as "not checked", which stays the
  * meaning of the `null`s the writer still writes.
  */
-export type ParsedRunReport = Omit<RunReport, 'discovery' | 'defects'> & {
+export type ParsedRunReport = Omit<RunReport, 'discovery' | 'defects' | 'download' | 'failures'> & {
   discovery: DiscoveryStats & RetiredDiscoveryStats
   defects: RunDefects
+  download: ParsedDownloadMetrics
+  failures: ParsedFailure[]
   /** The Site asset section the writer stopped emitting in #161. */
   siteAssets?: { count: number; urls: string[] }
 }
@@ -130,7 +151,14 @@ const failureSchema = z.object({
   status: z.number().optional(),
   reason: z.string(),
   retried: z.boolean(),
+  // #178: the writer always carries it; a log written before it does not.
+  class: z.enum(DOWNLOAD_FAILURE_CLASSES).optional(),
 })
+
+const failureGroupSchema = z.union([
+  z.object({ status: z.string(), count: z.number().int() }),
+  z.object({ class: z.enum(DOWNLOAD_FAILURE_CLASSES), count: z.number().int() }),
+])
 
 const downloadSchema = z.object({
   total: z.number().int(),
@@ -147,7 +175,7 @@ const downloadSchema = z.object({
   totalBytes: z.number(),
   avgDownloadMs: z.number(),
   statusHistogram: z.record(z.string(), z.number().int()),
-  failureGroups: z.array(z.object({ status: z.string(), count: z.number().int() })),
+  failureGroups: z.array(failureGroupSchema),
   failures: z.array(failureSchema),
 })
 

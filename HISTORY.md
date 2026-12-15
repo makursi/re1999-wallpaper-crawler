@@ -967,6 +967,40 @@
 
 ---
 
+### 2026-12-15 — 失败的下载说出它属于哪一类（spec #176 / 票 #178）
+
+**触因**：今天一个被拒绝的请求没有状态：它在扁平的 `failures` 列表里，却不在 runbook 会读的分组视图 `failureGroups` 的任何一个组里；超时和「不是图片」的响应是同样的形状，而且都即将到来。spec #176 把下载的三条承诺——多久、失败后怎样、回来的是不是壁纸——加第四问「报告说不说得出是哪一种失败」，拆成 #178–#181；本票是地基：给失败结果一个类别、让它穿过报告、让分组视图在没有状态时仍有键，并把整份 spec 的决策树落成设计笔记。
+
+**决策**：
+
+- **失败结果带类别**。`DownloadOutcome` 的 `failed` 分支加 `class`；四值联合 `http` / `network` / `timeout` / `not-an-image` 一次定义（`DOWNLOAD_FAILURE_CLASSES` 同时供类型与读取器 schema 使用，避免两份字面量漂移）。本票只有两个生产者：`downloadOne` 把 `HttpError` 记为 `http`，把被拒绝的请求与失败的写记为 `network`；每个失败的 warn 行也带上 `class`。`status`、`retried` 与 403 重试的含义不变。
+- **报告与读取器**。`download.failures` 与顶层 `failures` 的每条失败都带 `class`；写入器的 `DownloadFailure` 要求它，读取器的 `ParsedFailure` 把它设为可选，旧日志仍能产生裁决。`failureGroups` 的组是判别联合：有状态按 `status` 分组，无状态按 `class` 分组——`{ status, count }` 或 `{ class, count }`；读取器 schema 同时接受新类组与旧日志的 status-only 组。
+- **其余报告键不动**。不新增 defect 类，不新增顶层报告键；`emptyFiles`、`persistentFailures`、`statusHistogram` 与 Mirror gap 的含义不变。`statusHistogram` 仍只数状态，无状态的失败不进它。
+- **设计笔记** `docs/notes/bounded-downloads.md` 按四段落地整份 spec 的决策树：由声明长度导出的截止（`clamp(length / 25 KB/s, 60 s, 10 min)`，无长度时 5 min 平顶；头阶段与体阶段共用一个 abort controller）；四类瞬时失败各重试一次且仅一次（403 升级浏览器头、5xx、网络错误、超时），404/410、非图片与失败的写不重试，无退避；图片按头表与尾规则检查（JPEG `FF D8 FF`、PNG、GIF、WebP，尾规则与容差窗口），拒绝即 `not-an-image`、不调用原子写、扩展名不与格式比对；失败类与分组视图；`Transient retry` 改名；无配置键；最坏情况是两次预算；开放的是存在判据与读时检查、误拒风险；被否决的是固定截止、只查头、程序内 Python/Pillow（及任何图像库/第二运行时）、配置键、退避/更大重试预算、流式读取、扩展名比对、重试永久失败、为失败类新增 defect/顶层键、读取器必填 class、保留独立 403 重试机制。
+- **活散文与记录**。`CONTEXT.md` 的 `Download outcome` 写明类别与分组；runbook 的 Download 段与优化线索改读「按 status 或按 class 分组」；架构树更新 download / report / run-log 三行；不加 ADR，决定由设计笔记、词表与这条历史承载。后续 #179–#181 更新同一份笔记。
+
+**验证**：
+
+- 先红后绿（TDD）：只加测试、未改实现时跑四个相关测试文件，**8 failed | 53 passed**；八条红分别是——
+  - `download.test.ts > downloadOne > classifies an HTTP status failure as http`（失败行 `:254`，`toMatchObject` 缺 `"class": "http"`）；同文件的 `reports a failure that survived the 403 retry as retried`（`:237`，缺 `"class": "http"`）、`classifies a rejected request as network, with no status and no retry`（`:272`，缺 `"class": "network"`）、`classifies a failed write as network and leaves no file under the final name`（`:296`，缺 `"class": "network"`）。
+  - `report.test.ts > classifyOutcomes > computes counts, success rate, retry rescue, bytes and timing`（`:86`，期望的失败条目带 `class` 而实际没有）；`report.test.ts > classifyOutcomes > groups a failure with no status under its class and keeps the class on the entry`（`:138`，`expected [ { status: '404', count: 1 } ] to deeply equal [ Array(2) ]`，缺 `{ class: 'network', count: 2 }`）。
+  - `run-log.test.ts > parseRunReport > reads a failure that carries its class and a group grouped by that class`（`:215`，`expected null not to be null`——旧 schema 拒收 class-only 组）。
+  - `list-run-report.test.ts > a failure class across the report seam (#178) > round-trips a status-less failure group through the reader`（`:209`，`expected [] to deeply equal [ { class: 'network', count: 1 } ]`）。
+  - `keeps reading a log written before the failure class existed` 在改动前就是绿的，与预期一致：它是兼容性断言，不是新的失败路径，所以不伪造红。
+- 实现后四个相关文件 **4 files / 61 tests** 全绿。四件套：`pnpm fmt:check` 通过（66 files）、`pnpm lint` 0 warning 0 error（58 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **27 files / 250 tests**（基线 27 / 244，新增 6 条）。
+- 既有断言守住范围：`list-run-report.test.ts` 的报告顶层键集合与 defect 键集合保持全等（无新顶层键、无新 defect 类），旧日志 fixture 继续读出裁决；Mirror gap、`emptyFiles`、`persistentFailures` 的既有用例均未改期望。
+- 没有做的：没有真跑 2 GB 级 Run；#179 的截止、#180 的重试与 #181 的图像检查未实现，只在设计笔记与联合类型里先行落地。
+
+**教训**：
+
+- **读取器的契约是读取器收下的，不是写者发出的。** 写者可以要求新字段，但旧日志必须继续读：`Required` 只在写入器类型里成立，读入类型与 schema 都把它设为可选，否则每一份历史日志会在读取时整份变成 `null`。
+- **分组视图的键必须覆盖「没有状态」的失败。** 只有 status 的组让新失败类在 runbook 的摘要里隐形；用 `{ status, count } | { class, count }` 的判别联合，而不是两个可选字段或一个自由字符串，读取器才能同时接住新组与旧组。
+- **`statusHistogram` 与 `failureGroups` 回答的是两个问题。** 前者数状态，保持原义；后者汇总失败类型。把无状态的 network 塞进 histogram，或用新 defect 来「看得见」它，都会改掉已有读者的数字。
+- **先把整份 spec 的决策树落纸，后续票才不用重开问题。** 固定截止、Python/Pillow、配置键、退避、流式读取与扩展名比对都在笔记里写明了否决理由；#179–#181 照树实现，不必重新讨论已经输掉的分支。
+- **兼容性断言本来就该先绿。** 「旧日志仍可读」不是新失败路径，给它伪造红色只会让红失去意义；先红的是 class 进不去报告和读取器拒收新组的那几条。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |
@@ -1079,6 +1113,18 @@
 | 把爬虫折回单文件 | 2026-06-15 的记录：652 行单文件不可维护，单模块单规则加测试才是它的替代；删掉消费者不构成折回生产者的理由 | 2026-06-15 / ADR 0025 |
 | 把两个入口并进一个子命令 CLI | ADR 0008 的理由仍成立：没人敲子命令，runbook 点名两条命令，各自保有自己的文件、名字与退出码 | 2026-10-19 / ADR 0008 / ADR 0025 |
 | 保留 boot smoke 当「树能跑」的测试 | 没有构建树可启动；#143 用端到端入口测试替换了它的证明，而不是删掉证明 | 2026-12-13 / #143 / ADR 0025 |
+| 每次下载用一个固定截止（评审的第一个建议） | 2 MB 在 7 KB/s 的慢链上是合法下载，固定截止会永远拒掉；预算必须由响应声明的长度导出 | 2026-12-15 / spec #176 / #179 / docs/notes/bounded-downloads.md |
+| 在程序内用 Python/Pillow 解码图片 | 前置只有 Node 与 pnpm；检查在已入内存的字节上做表与尾规则即可；实测全量解码 2.31 s、Node 133 ms，且 Node 还抓得到截断 | 2026-12-15 / spec #176 / #181 / docs/notes/bounded-downloads.md |
+| 引入图像库或第二运行时 | 四字节表与字节搜索不需要依赖；为一次读取已有 buffer 的检查增加一个前置条件不划算 | 2026-12-15 / spec #176 / #181 / docs/notes/bounded-downloads.md |
+| 为截止、速率、重试次数或重试预算加配置键 | 这些是程序自身的策略，不是 owner 的搭建；键会把决定挪进每个用户的 env，并把数字带出 Run 的配置快照 | 2026-12-15 / spec #176 / #178 / docs/notes/bounded-downloads.md |
+| 重试之间退避等待，或把重试预算做得大于一次 | 重试的价值是「这次连接住了」，不是「服务器等会儿会好」；一千个文件的 Run 付不起 sleep；最多两次尝试 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
+| 流式读取响应体 | 载荷保持一个 buffer；截止用 abort 执行，不用进度循环 | 2026-12-15 / spec #176 / #179 / docs/notes/bounded-downloads.md |
+| 比对扩展名与文件头格式 | 文件名是壁纸的身份；.jpg 里是 PNG 只是怪不是坏，按名字拒收是等着发生的误拒 | 2026-12-15 / spec #176 / #181 / docs/notes/bounded-downloads.md |
+| 只查文件头、不查文件尾 | 截断 JPEG 的前四字节完全合法，仍会被提交并永久跳过；尾规则在已入内存的 buffer 上做一次字节搜索 | 2026-12-15 / spec #176 / #181 / docs/notes/bounded-downloads.md |
+| 重试 404/410、非图片或失败的写 | 它们是永久失败，下一次 Run 就是它们的重试；失败的写也不在重试之列 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
+| 为失败类新增 defect 类或报告顶层键 | 失败条目已经装得下 class，旧日志必须继续可读；failureGroups 只多一种 class 组形状，报告形状不改 | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
+| 读取器要求 class 必填 | 会让每一份 #178 之前的日志不可读；历史的可读性高于更严的 schema | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
+| 保留独立的 403 重试机制与旧名 | #180 把重试扩到四类瞬时失败；403-only 的名字与第二个机制会描述一个比代码更窄的规则 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
 
 ## 验证规范（所有迭代通用）
 

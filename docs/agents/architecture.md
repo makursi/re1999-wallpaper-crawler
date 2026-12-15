@@ -36,12 +36,12 @@ src/                             — the program's source root (a layout, not a 
 │   ├── discovery/
 │   │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
 │   ├── download/
-│   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired — no session, 403 retry (unit-tested)
+│   │   └── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired; a failed outcome carries its class — `http` for a status, `network` for a rejected request or failed write — and the batch logs it — no session, 403 retry (unit-tested)
 │   ├── gallery/
 │   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
-│   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport (unit-tested)
-│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape (unit-tested)
+│   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport, the failed outcome's class and the failure groups that group by status when there is one and by class when there is not (unit-tested)
+│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading both the current and the pre-#161 report shape, with the failure class optional so a pre-#178 log still reads (unit-tested)
 │   └── source/
 │       └── re1999/
 │           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError; the HTTP client is injected (unit-tested)
