@@ -19,7 +19,7 @@ src/                             — the program's source root (a layout, not a 
 │       ├── check-run.ts         — the `check` command's glue: start the composition root → VerdictService → the verdict printer; owns exit 0/1 (exercised by the end-to-end command test)
 │       ├── entry.ts             — what both entries share: the migration notice and the one failure path (a layout or Run refusal as itself, anything else as `Fatal:`), so the two glue files cannot spell them differently (exercised by the end-to-end command test)
 │       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
-│       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
+│       └── verdict.ts           — the check command's output: the three-state verdict, the archive ledger readings (everListed, missing, extra, retired, unknown, retired missing), the defects and the explained reasons naming the unknown files, one line each
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
 │   ├── bootstrap.ts             — the one composition root: reads the configuration once, claims a Run's resolved data directory for the Run's lifetime, refuses an unusable configuration, a busy data directory or an unsupported data layout before anything is written, then builds the storage for both commands — the Gallery state and the Mirror's size — and, for a Run, the logger, HTTP client and atomic write; a check takes no claim (exercised by the end-to-end command test)
 │   └── services/
@@ -43,7 +43,7 @@ src/                             — the program's source root (a layout, not a 
 │   │   └── gallery-state.ts     — the cross-run id and file-name history, the five-bucket Mirror ledger (listed present/missing, retired present/absent, unknown) and the ever-listed count, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
 │   │   ├── report.ts            — pure analysis: classifyOutcomes and buildRunReport, the failed outcome's class, the failure groups that group by status when there is one and by class when there is not, and the archive counts the report carries (unit-tested)
-│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict, reading the current and pre-#161 report shapes with the pre-#186 archive keys optional too, the failure class optional so a pre-#178 log still reads (unit-tested)
+│   │   └── run-log.ts           — the reverse: parseRunReport + assessRun, the three-state verdict with clean-when-every-extra-is-retired, the unknown bucket derived as extraOnDisk minus retiredOnDisk, reading the current and pre-#161 report shapes with the pre-#186 archive keys optional too, the failure class optional so a pre-#178 log still reads (unit-tested)
 │   └── source/
 │       └── re1999/
 │           ├── gallery-client.ts — the Gallery list request: the endpoint, the POST body, the timeout, and every failure normalised into GallerySourceError; the HTTP client is injected (unit-tested)
@@ -68,7 +68,7 @@ tests/                       — mirrors the sources it tests
 │   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
 │   ├── interfaces/          — the command's tests
 │   │   └── cli/
-│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), a Wallpaper whose 200 body is not an image (exit 0, the report's class and no file under the name), the retired-vs-unknown archive report, the check it feeds, the one-Run-per-data-directory refusal while a Run is in flight (a third start after it exits, a killed holder, two data roots and `check` in flight), and the other refusals (a usage error, a newer layout, an unusable configuration)
+│   │       └── wallpaper-command-end-to-end.test.ts — the `wallpaper` command as a real child process: a Run against a stub origin, the repair of a seeded 0-byte Wallpaper (its bytes, no `.part`, a clean report and the one untracked warning), a Wallpaper whose 200 body is not an image (exit 0, the report's class, no file under the name and a `defect` check exit 1 for the missing listed Wallpaper), the retired-vs-unknown archive report and the check it feeds (clean when every extra is retired, explained naming the unknown file), the one-Run-per-data-directory refusal while a Run is in flight (a third start after it exits, a killed holder, two data roots and `check` in flight), and the other refusals (a usage error, a newer layout, an unusable configuration)
 │   ├── application/         — the use cases' tests
 │   │   └── services/
 │   │       └── verdict.service.test.ts — the newest-Run question answered from real logs, Gallery state and Mirror files

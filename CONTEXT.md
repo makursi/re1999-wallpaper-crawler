@@ -370,8 +370,10 @@ list carries the whole inventory, so a Run's URL set is complete by construction
   whenever the list was read — not `null`, which means "the list was
   unavailable" and is tied to the Mirror gap by the run-log reader (ADR 0018,
   ADR 0026). #186's archive keys are optional in the same reader; `everListed`
-  is `null` when the list was unavailable (never zero), and the verdict's
-  retired/unknown split follows in #187.
+  is `null` when the list was unavailable (never zero). Since #187 the verdict
+  subtracts `retiredOnDisk` from `extraOnDisk`: a Run whose extras are all
+  retired is `clean`, the unknown remainder keeps it `explained`, and a log
+  written before the retired bucket cannot be clean while it has extras.
 - **A legacy `.env` still validates**: `PAGE_PATH`, `SESSION_NAME` and
   `PLAYWRIGHT_CONFIG` left the schema; zod ignores unknown keys, so an existing
   file with them keeps working and the keys simply mean nothing.

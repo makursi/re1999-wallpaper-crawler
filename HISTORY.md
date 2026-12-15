@@ -1212,6 +1212,33 @@
 
 ---
 
+### 2026-12-15 — 判词不再为退役图发问：extra 全是 retired 即 clean，unknown 被点名（spec #185 / 票 #187）
+
+**触因**：`#186` 已把状态的文件名历史、五桶、`extraOnDisk` 与 `retiredOnDisk` 落地，但判词仍是旧义：任何 extra 都读作 `explained`，所以只有退役官方图的 Mirror 每轮都要 owner 做一次决定，而真正的陌生文件又与退役图共用同一个数字。`#185` 与 ADR 0027 已定：extra 全是退役图就是 `clean`，余下的 unknown 才需要人看。本票把判词与 `check` 的读数接到这条决定上；不加报告键、不改状态 schema、不碰 `asserted`（#188）。
+
+**决策**：
+
+- **unknown 是导出的，不是存的**：`run-log.ts` 的 `unknownOnDiskOf` 从 `gallery.mirror` 取 `extraOnDisk.files` 减去 `retiredOnDisk.files`（按文件名，排序），`assessRun` 把它放进判词数据 `RunVerdict.unknownOnDisk`；`explained` 里的 `mirror-gap-extra` 仍是 `{ kind, count }`，count 改为 unknown 的数量（旧日志无 retired 桶时等于全部 extra）。报告与读取器 schema 不加 `unknown` 键，`extraOnDisk` 与 `defects.mirrorGap` 的定义不动。
+- **clean 的条件是每个 extra 都是 retired**：`assessRun` 不再因 `mirrorGap.extra > 0` 就产生 explained 原因；只要 `extraOnDisk.files` 全在 `retiredOnDisk.files` 里（unknown 为空），在 state 匹配、claimed 文件齐、无其他缺陷时判 `clean`。`mirrorGap.missing > 0` 与 `mirrorGap: null` 仍是 `defect`；优先级仍是 `defect` → `explained` → `clean`。旧日志没有 `retiredOnDisk`，extra 全落进 unknown，因此有 extra 就绝不会 clean，保持原来的 `explained`；旧日志 extra 为 0 仍是 `clean`，其余判词不变。
+- **printer 拥有措辞，读数不靠开日志**：`verdict.ts` 的 Gallery 行加 `everListed`，Mirror 行一次印出 `missing / extra / retired / unknown / retired missing`；旧日志缺失的键读作 `not recorded`，`null` 仍是 `unknown`。Explained 的 mirror 行从 `mirrorGap: extra N` 改为 `mirrorGap: unknown N: <文件名…>`，逐个点名未知文件；`clean` 时这一节不出现。
+- **测试**：单元 / 服务 / 接缝测试钉住「全退役 → clean」「混合 → 只点名 unknown」「缺 listed → defect」「旧日志有 extra 不能 clean」「旧日志 extra = 0 仍 clean」「旧日志其余判词不变」，并让后两条经 `buildRunReport → parseRunReport → assessRun` 的接缝；端到端命令测试新增全退役 Run 的 `check` 退出 0 且 `Verdict : clean`，扩展 #186 的档案用例让 `check` 退出 0 并打印 `mirrorGap: unknown 1: stray.jpg`，扩展 not-an-image 用例让 `check` 对缺失的 listed 壁纸退出 1；旧 fixture 的 `check` 输出也断言 `everListed not recorded` 与 `retired not recorded`。
+- **活散文**：runbook 的 Verify 段改读法（clean 含全退役；explained 是 extra 减 retired 的 unknown 并逐个点名；旧日志有 extra 无法 clean、旧 clean 仍 clean；命令直接打印全部账目，旧日志显示 `not recorded`）；README 的三态说明同义改写；`CONTEXT.md` 的 gotcha 与 `architecture.md` 的 `verdict.ts` / `run-log.ts` / e2e 行同步。设计笔记与 ADR 0027 是当日记录，不改写。
+
+**验证**：
+
+- 先红后绿（TDD）：先加测试、实现未动，聚焦跑 `run-log.test.ts`（43）、`verdict.service.test.ts`（5）、`list-run-report.test.ts`（7）：**3 files / 55 tests，11 failed | 44 passed**。红的行：全退役被判成 `explained`（`expected 'explained' to be 'clean'`，run-log 与 service 各一）；混合 extra 的 reason count 仍是总 extra 数而非 unknown 数；`verdict.unknownOnDisk` 为 `undefined`（旧日志与常规 extra 用例）；接缝测试 reason count 为 2 而非 1。端到端先跑 **4 failed | 9 passed（13 条）**：全退役 Run 的 check 得到 `Verdict : explained` 而不是 `clean`；#186 档案用例的 Mirror 行只有 `missing 0, extra 2`、explained 只印 `extra 2`；not-an-image 的 check 已是 `defect` 退出 1 但缺账目读数；旧 fixture 的 check 无 `everListed not recorded`。兼容性护栏（旧日志 extra = 0 仍 clean）在改动前即绿，不伪造红。
+- 实现后同组聚焦 **4 files / 68 tests** 全绿（含 e2e 13/13）。四件套：`pnpm fmt:check` 通过（74 files）、`pnpm lint` 0 warning 0 error（66 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **31 files / 336 tests** 全绿（基线 31 files / 329 tests，新增 7 条：run-log 4、service 1、接缝 1、e2e 1）。
+- 没有做的：没有真跑真实站点；没有 `asserted` 字段（#188）；没有新增报告键或 defect 类；没有读已存在文件的字节，也没有按内容去重。
+
+**教训**：
+
+- **判词回答「这是不是档案的缺口」，不替 owner 决定一张图是什么。** 退役官方图在盘上是档案正常工作的样子，clean 必须按 extra 与 retired 的文件集合判定，而不是看 extra 数量是否大于 0。
+- **导出的桶就别落成报告键。** unknown 是 extra 减 retired 的一次减法；写进日志会多一个可能对不上的事实源。判词与 printer 读同一个导出（`RunVerdict.unknownOnDisk`），读数才不会漂移。
+- **旧日志的「没有记录」不是零。** 缺 `retiredOnDisk` 时把 extra 当 unknown，旧日志就永远不会被新判词误读为 clean；printer 对缺失桶打印 `not recorded`，也提醒读者不能把缺键当成 0。
+- **兼容护栏的红要等实现到位才有意义。** 旧日志 clean 这类护栏在改动前后都该是绿的；把新行为、unknown 命名和旧日志兼容分开断言，红才不会混在本来就绿的测试里。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |

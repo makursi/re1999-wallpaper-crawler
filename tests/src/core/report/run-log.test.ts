@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 
-import type { GalleryState } from '../../../../src/core/gallery/gallery-state.js'
+import type { GalleryState, GalleryStats } from '../../../../src/core/gallery/gallery-state.js'
 import type { DownloadFailure, RunReport } from '../../../../src/core/report/report.js'
 import type {
   ParsedFailure,
@@ -99,6 +99,52 @@ function report(over: Partial<RunReport> = {}): RunReport {
     },
     defects: defects(),
     failures: [],
+    ...over,
+  }
+}
+
+/** The Mirror block a report carries, with every bucket a case does not override empty. */
+function mirrorOf(
+  over: Partial<NonNullable<GalleryStats['mirror']>> = {},
+): NonNullable<GalleryStats['mirror']> {
+  return {
+    missingFromDisk: { count: 0, files: [] },
+    extraOnDisk: { count: 0, files: [] },
+    retiredOnDisk: { count: 0, files: [] },
+    retiredMissingFromDisk: { count: 0, files: [] },
+    ...over,
+  }
+}
+
+/** A report whose Mirror block is the given one; the other blocks stay the clean default. */
+function reportWithMirror(
+  mirror: NonNullable<GalleryStats['mirror']>,
+  over: Partial<Omit<RunReport, 'gallery'>> = {},
+): RunReport {
+  const base = report()
+  return { ...base, ...over, gallery: { ...base.gallery, mirror } }
+}
+
+/**
+ * A report as a log written before #186 carries it: no ever-listed count and no
+ * retired buckets. The Mirror block keeps only the two keys that existed then.
+ */
+function legacyReport(over: Partial<ParsedRunReport> = {}): ParsedRunReport {
+  const base = report()
+  const mirror = base.gallery.mirror
+  if (mirror === null) throw new Error('the report helper must carry a Mirror check')
+  return {
+    ...base,
+    gallery: {
+      officialTotal: base.gallery.officialTotal,
+      newSinceLastRun: base.gallery.newSinceLastRun,
+      newFiles: base.gallery.newFiles,
+      firstRun: base.gallery.firstRun,
+      mirror: {
+        missingFromDisk: mirror.missingFromDisk,
+        extraOnDisk: mirror.extraOnDisk,
+      },
+    },
     ...over,
   }
 }
@@ -242,6 +288,9 @@ describe('parseRunReport', () => {
     const verdict = assessRun(parsed, stateOf(), present)
     expect(verdict.verdict).toBe('explained')
     expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
+    // No retired bucket was recorded, so the old log cannot prove that either
+    // extra is retired art; both are named as unknown.
+    expect(verdict.unknownOnDisk).toEqual(['retired.jpg', 'stray.jpg'])
   })
 
   it('reads a failure that carries its class and a group grouped by that class', () => {
@@ -550,21 +599,99 @@ describe('assessRun', () => {
   })
 
   it('explains extra files on the Mirror and defects on missing ones', () => {
+    const extras = ['stray-a.jpg', 'stray-b.jpg', 'stray-c.jpg']
     const extra = assessRun(
-      report({ defects: defects({ mirrorGap: { missing: 0, extra: 3 } }) }),
+      reportWithMirror(mirrorOf({ extraOnDisk: { count: 3, files: extras } }), {
+        defects: defects({ mirrorGap: { missing: 0, extra: 3 } }),
+      }),
       stateOf(),
       present,
     )
     expect(extra.verdict).toBe('explained')
     expect(extra.explained).toEqual([{ kind: 'mirror-gap-extra', count: 3 }])
+    expect(extra.unknownOnDisk).toEqual(extras)
 
     const missing = assessRun(
-      report({ defects: defects({ mirrorGap: { missing: 2, extra: 0 } }) }),
+      reportWithMirror(
+        mirrorOf({ missingFromDisk: { count: 2, files: ['missing-a.jpg', 'missing-b.jpg'] } }),
+        { defects: defects({ mirrorGap: { missing: 2, extra: 0 } }) },
+      ),
       stateOf(),
       present,
     )
     expect(missing.verdict).toBe('defect')
     expect(missing.explained).toEqual([])
+  })
+
+  it('calls a Run clean when every extra on disk is a retired entry', () => {
+    const retired = '978_retired.jpg'
+    const verdict = assessRun(
+      reportWithMirror(
+        mirrorOf({
+          extraOnDisk: { count: 1, files: [retired] },
+          retiredOnDisk: { count: 1, files: [retired] },
+        }),
+        { defects: defects({ mirrorGap: { missing: 0, extra: 1 } }) },
+      ),
+      stateOf(),
+      present,
+    )
+
+    expect(verdict.verdict).toBe('clean')
+    expect(verdict.explained).toEqual([])
+    expect(verdict.unknownOnDisk).toEqual([])
+  })
+
+  it('names only the unknown extra files when some extra files are retired', () => {
+    const retired = '978_retired.jpg'
+    const strays = ['stray-a.jpg', 'stray-b.jpg']
+    const verdict = assessRun(
+      reportWithMirror(
+        mirrorOf({
+          extraOnDisk: { count: 3, files: [retired, ...strays] },
+          retiredOnDisk: { count: 1, files: [retired] },
+        }),
+        { defects: defects({ mirrorGap: { missing: 0, extra: 3 } }) },
+      ),
+      stateOf(),
+      present,
+    )
+
+    expect(verdict.verdict).toBe('explained')
+    // The explained count is the unknown bucket, not the total extra count.
+    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
+    expect(verdict.unknownOnDisk).toEqual(strays)
+  })
+
+  it('cannot call an old log with extras clean when no retired bucket was recorded', () => {
+    const stray = 'stray.jpg'
+    const legacy = legacyReport({
+      gallery: {
+        officialTotal: 1010,
+        newSinceLastRun: 2,
+        newFiles: NEW_FILES,
+        firstRun: false,
+        mirror: {
+          missingFromDisk: { count: 0, files: [] },
+          extraOnDisk: { count: 1, files: [stray] },
+        },
+      },
+      defects: defects({ mirrorGap: { missing: 0, extra: 1 } }),
+    })
+
+    const verdict = assessRun(legacy, stateOf(), present)
+
+    expect(verdict.verdict).toBe('explained')
+    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 1 }])
+    expect(verdict.unknownOnDisk).toEqual([stray])
+  })
+
+  it('keeps an old clean log clean', () => {
+    const verdict = assessRun(legacyReport(), stateOf(), present)
+
+    expect(verdict.verdict).toBe('clean')
+    expect(verdict.explained).toEqual([])
+    expect(verdict.unknownOnDisk).toEqual([])
   })
 
   it('never lets a null mirror gap or a null Site asset check read as clean', () => {
@@ -648,9 +775,14 @@ describe('assessRun', () => {
 
   it('names the routine classes it detected without fewer defects reading as clean', () => {
     const leak = 'https://re.bluepoch.com/home/detail.html'
+    const extras = ['retired.jpg', 'stray-a.jpg', 'stray-b.jpg']
     const verdict = assessRun(
       oldReport({
         siteAssets: { count: 1, urls: [leak] },
+        gallery: {
+          ...report().gallery,
+          mirror: mirrorOf({ extraOnDisk: { count: 3, files: extras } }),
+        },
         defects: oldDefects({
           discoveryLeak: { count: 1, urls: [leak] },
           mirrorGap: { missing: 0, extra: 3 },
@@ -666,5 +798,6 @@ describe('assessRun', () => {
       { kind: 'discovery-leak', urls: [leak] },
       { kind: 'mirror-gap-extra', count: 3 },
     ])
+    expect(verdict.unknownOnDisk).toEqual(extras)
   })
 })

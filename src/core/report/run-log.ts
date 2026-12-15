@@ -27,6 +27,15 @@
 // before it still reads, and its status-only failure groups still parse. The
 // archive keys (#186) are optional too: a log written before them still reads,
 // and its verdict is the verdict it always produced.
+//
+// Since #187 the routine extra is narrower. A Run is `clean` when every file in
+// `extraOnDisk` is also in `retiredOnDisk` — retired art on disk is the archive
+// working, not a gap. It stays `explained` when the subtraction leaves an
+// unknown file, the one extra that asks for a human. The unknown bucket is
+// derived here, never stored in the report: `extraOnDisk` minus
+// `retiredOnDisk`. An old log records no retired bucket, so every extra it
+// carries is unknown and it cannot be clean; its verdict is the one it always
+// had.
 
 import { z } from 'zod'
 
@@ -114,7 +123,9 @@ export type VerdictState = 'clean' | 'explained' | 'defect'
  * One routine defect class the verdict explained — structured data, not a
  * sentence (#47). The check command's printer (`src/interfaces/cli/verdict.ts`)
  * is its one formatter; the data stays structured so each reader can own its
- * own words.
+ * own words. The Mirror reason counts the unknown files — the extras
+ * `retiredOnDisk` does not account for — and their names travel beside it in
+ * `RunVerdict.unknownOnDisk` (#187).
  */
 export type RunExplainedReason =
   | { kind: 'discovery-leak'; urls: string[] }
@@ -137,6 +148,12 @@ export interface RunVerdict {
   defects: RunDefects | null
   /** The routine defect classes that were detected, as structured reasons. */
   explained: RunExplainedReason[]
+  /**
+   * The unknown bucket: complete files in `extraOnDisk` that
+   * `retiredOnDisk` does not account for (#187). Empty when the Mirror was not
+   * checked or every extra is retired art.
+   */
+  unknownOnDisk: string[]
 }
 
 /**
@@ -409,18 +426,33 @@ function leakAccountedFor(defects: RunDefects, siteAssetUrls: readonly string[])
 }
 
 /**
+ * The unknown files the Mirror holds: `extraOnDisk` minus `retiredOnDisk`
+ * (#187). Derived, never stored — the subtraction is the reading. An old log
+ * records no retired bucket, so every extra it carries is unknown: it cannot
+ * satisfy the clean condition and keeps the verdict it had.
+ */
+function unknownOnDiskOf(mirror: ParsedMirrorStats | null): string[] {
+  if (mirror === null) return []
+  const retired = new Set(mirror.retiredOnDisk?.files ?? [])
+  return mirror.extraOnDisk.files.filter(file => !retired.has(file)).toSorted()
+}
+
+/**
  * The routine classes that were detected, as structured reasons. Data, not
  * prose: the check command's printer is the formatter (`#47`).
  */
 function explainedDefects(
   defects: RunDefects,
   siteAssetUrls: readonly string[],
+  unknownOnDisk: readonly string[],
 ): RunExplainedReason[] {
   const named: RunExplainedReason[] = []
   if (leakAccountedFor(defects, siteAssetUrls))
     named.push({ kind: 'discovery-leak', urls: [...leakedUrlsOf(defects)] })
-  if (defects.mirrorGap !== null && defects.mirrorGap.extra > 0)
-    named.push({ kind: 'mirror-gap-extra', count: defects.mirrorGap.extra })
+  // Retired art on disk is clean, not explained; only an extra nobody can
+  // account for keeps the Run explained.
+  if (unknownOnDisk.length > 0)
+    named.push({ kind: 'mirror-gap-extra', count: unknownOnDisk.length })
   return named
 }
 
@@ -440,6 +472,11 @@ function explainedDefects(
  * Run that never reached its last step. A report written after #161 has no leak
  * check and no Site asset section, and they read as empty: there is no capture
  * left to leak from, so absence is "nothing leaked", never "not checked".
+ *
+ * Since #187 the verdict also reads the archive: every extra that
+ * `retiredOnDisk` accounts for is clean, and only the unknown remainder is
+ * explained. A log written before the retired bucket existed carries extras it
+ * cannot account for, so it is never clean and keeps its old `explained`.
  */
 export function assessRun(
   report: ParsedRunReport | null,
@@ -456,12 +493,14 @@ export function assessRun(
       missingOnDisk: [],
       defects: null,
       explained: [],
+      unknownOnDisk: [],
     }
   }
 
   const stateMatchesReport = state === null ? null : state.runId === report.runId
   const siteAssetUrls = report.siteAssets?.urls ?? []
-  const explained = explainedDefects(report.defects, siteAssetUrls)
+  const unknownOnDisk = unknownOnDiskOf(report.gallery.mirror)
+  const explained = explainedDefects(report.defects, siteAssetUrls, unknownOnDisk)
   const missingOnDisk = report.gallery.newFiles.filter(filename => !probe(filename))
   const unexplained = unexplainedDefects(report.defects, siteAssetUrls)
   const defect = stateMatchesReport !== true || missingOnDisk.length > 0 || unexplained.length > 0
@@ -474,5 +513,6 @@ export function assessRun(
     missingOnDisk,
     defects: report.defects,
     explained,
+    unknownOnDisk,
   }
 }

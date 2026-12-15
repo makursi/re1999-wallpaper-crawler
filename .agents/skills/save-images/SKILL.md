@@ -82,15 +82,22 @@ answers all three, and the process exit code is not the proof either way._
 Run's verdict, `pnpm wallpaper check`, passing the report's defect block through
 verbatim and separating the routine classes from the rest:
 
-- `clean` (exit 0) — no defect at all.
+- `clean` (exit 0) — no defect at all, including a Mirror whose only extras are
+  retired entries: retired art on disk is the archive working, not a gap. A log
+  written before #186 carries no `retiredOnDisk`, so with extras it cannot be
+  clean — it keeps the verdict it had (`explained`), and old clean logs stay
+  clean.
 - `explained` (exit 0) — only a `discoveryLeak` whose leaked URLs are **all**
   also in the report's `siteAssets.urls` (the subset rule; only a log written
   before #161 still carries both keys, and its leak is empty because #76 had
-  stopped producing one), or only extra files on the Mirror (`mirrorGap.extra`;
-  the Gallery reading below splits them into retired entries and unknown
-  files). They are still printed and named, so the decision gets recorded; the
-  verdict only keeps them from reading as failures.
-- `defect` (exit 1) — anything else, including a missing `run_report`, a Gallery
+  stopped producing one), or only extra files the archive cannot account for.
+  That remainder is the **unknown bucket**: `extraOnDisk` minus
+  `retiredOnDisk`. The check prints its count on the Mirror line and names
+  every unknown file under `Explained`; a log without `retiredOnDisk` names
+  all of its extras. They are still printed and named, so the decision gets
+  recorded; the verdict only keeps them from reading as failures.
+- `defect` (exit 1) — anything else, including a Wallpaper today's list names
+  and the disk lacks (`mirrorGap.missing`), a missing `run_report`, a Gallery
   state whose `runId` does not match (or an unreadable one), a claimed new file
   the check rejects, and every not-checked reading.
 
@@ -181,6 +188,10 @@ Judge the report block by block:
     disk). `retiredOnDisk` is a subset of `extraOnDisk`; the unknown files are
     `extraOnDisk` minus `retiredOnDisk`, so subtract rather than guess — there
     is deliberately no `unknown` key. `null` means it could not be checked.
+    The check command does the subtraction for you: its Mirror line prints
+    `missing`, `extra`, `retired`, `unknown` and `retired missing` in that
+    order, and its Gallery line prints `everListed`; an old log's absent
+    buckets read `not recorded`, never as zero.
     Presence means a complete file: a 0-byte file is missing, and a 0-byte file
     the list does not name is not extra (#172). A log written before #186 has
     no `everListed` and no retired buckets; its old keys read as before.
@@ -231,10 +242,14 @@ Reading traps — the numbers that get misread:
   file counts as missing); `extra` = complete local files today's list does not
   contain. `extra` is the sum of the retired entries
   (`gallery.mirror.retiredOnDisk`, a subset) and the unknown files; subtract
-  `retiredOnDisk` for the unknown count. `gallery.everListed` is `null` with the
-  list unavailable, not zero, and a log written before #186 has neither it nor
-  the retired buckets. `defects.siteAssetFalsePositive: null` reads the same
-  way as `mirrorGap: null`.
+  `retiredOnDisk` for the unknown count — and that subtraction is the verdict:
+  a Run whose extras are all retired is `clean`, while an unknown file keeps it
+  `explained`. An old log with extras but no retired bucket can never satisfy
+  that clean condition, so it keeps `explained`; do not read its old `extra`
+  count as retired art. `gallery.everListed` is `null` with the list
+  unavailable, not zero, and a log written before #186 has neither it nor the
+  retired buckets. `defects.siteAssetFalsePositive: null` reads the same way as
+  `mirrorGap: null`.
 - `combinedCount` below `gallery.officialTotal` is **not** expected any more. It
   can only be lower if the list carried duplicate URLs (the URL set is
   deduplicated) — otherwise the two counts match, and a mismatch means the list

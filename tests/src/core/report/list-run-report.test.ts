@@ -277,15 +277,53 @@ describe('the archive ledger across the report seam (#186)', () => {
     })
     expect(parsed?.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
 
-    // #186 leaves the verdict definitions untouched: an extra file is still
-    // routine until the ticket that owns the clean-when-retired rule.
+    // #187 separates the extra files: retired art is clean, the unknown one is
+    // what keeps this Run explained.
     const verdict = assessRun(
       parsed,
       { version: 1, ids: [1000], names: [], updatedAt: FINISHED_AT, runId: META.runId },
       () => true,
     )
     expect(verdict.verdict).toBe('explained')
-    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
+    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 1 }])
+    expect(verdict.unknownOnDisk).toEqual(['stray.jpg'])
+  })
+
+  it('reads a Run whose only extras are retired entries as clean', () => {
+    const discovery = discoverFromList(listOf([`${CDN}/1012.jpg`]), 160)
+    const gallery: GalleryStats = {
+      officialTotal: 1,
+      newSinceLastRun: 0,
+      newFiles: [],
+      firstRun: false,
+      everListed: 2,
+      mirror: {
+        missingFromDisk: { count: 0, files: [] },
+        extraOnDisk: { count: 1, files: ['978_retired.jpg'] },
+        retiredOnDisk: { count: 1, files: ['978_retired.jpg'] },
+        retiredMissingFromDisk: { count: 0, files: [] },
+      },
+    }
+    const report = buildRunReport(META, FINISHED_AT, {
+      discovery: discovery.stats,
+      metrics: classifyOutcomes([
+        { kind: 'skipped', url: discovery.assets[0].url, filename: '1012.jpg' },
+      ]),
+      gallery,
+      ...discovery.capture,
+    })
+
+    const parsed = roundTrip(report)
+    expect(parsed).not.toBeNull()
+
+    const verdict = assessRun(
+      parsed,
+      { version: 1, ids: [1000], names: [], updatedAt: FINISHED_AT, runId: META.runId },
+      () => true,
+    )
+    expect(verdict.verdict).toBe('clean')
+    expect(verdict.explained).toEqual([])
+    expect(verdict.unknownOnDisk).toEqual([])
   })
 })
 
