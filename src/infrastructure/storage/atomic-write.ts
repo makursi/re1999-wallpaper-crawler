@@ -18,8 +18,11 @@
 //     dot-prefixed entries when it compares the Gallery list to the directory;
 //   - the `.part` suffix keeps it out of the Wallpaper-file test (which keys on
 //     the extension), and therefore out of the Mirror's total size;
-//   - the unique token keeps two concurrent Runs from writing the same temporary
-//     file and renaming each other's half-file into place.
+//   - the unique token keeps a new write from colliding with a leftover `.part`
+//     an interrupted Run left behind, since the program never deletes leftovers;
+//     a concurrent Run is not the reason — since #182 a second Run on one data
+//     directory is refused before it writes anything
+//     (`docs/notes/concurrent-runs.md`).
 //
 // No fsync: the failure this covers is a write that does not finish inside the
 // process — a killed process, a full disk, a throwing write. Power-loss

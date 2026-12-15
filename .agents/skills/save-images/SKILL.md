@@ -60,7 +60,10 @@ same data directory is refused before it writes anything, with a Chinese message
 naming the directory. Wait for the Run in flight (or read its log with
 `pnpm wallpaper check`) instead of starting another; a Run on a different data
 directory is not refused, and a killed Run releases the claim because the OS
-holds it.
+holds it. The program's supported platform is Windows, where the claim is a named
+pipe; the Linux abstract Unix socket is CI/test-platform support with the same
+no-file, exclusive, released-on-close properties, and other POSIX platforms are
+refused.
 
 The proof is the state, never the process exit code. Three things say the Run
 finished and are checked by one command, **`pnpm wallpaper check`** (exit 0 for
@@ -129,8 +132,9 @@ Judge the report block by block:
   retried, so their `retried` is false. An entry that was an empty file before
   this Run appears as `ok`, not `skipped`, and the Run log carries one untracked
   warning naming the files it repaired (#172). A `class: "timeout"` failure is
-  one the download's deadline aborted: the response stalled, or trickled past
-  the budget derived from its declared length (#179). It is not a session or
+  one the download's deadline aborted: the attempt spent its one budget — the
+  header stalled at the one-minute floor, or the body trickled past what remained
+  of the budget derived from its declared length (#179). It is not a session or
   header problem, and it leaves no file under the Wallpaper's name.
   A `class: "not-an-image"` failure is one the write-time check refused: the
   body's head named none of JPEG, PNG, GIF or WebP, or its tail was cut short
@@ -140,6 +144,11 @@ Judge the report block by block:
   200, a truncated transfer) or the check is wrong (a valid image that falls
   outside a tolerance window) — and record which. A guess here is how a false
   rejection becomes permanent.
+  A `class: "write"` failure is one whose bytes arrived and passed the image
+  check but whose atomic write failed (a full disk, a missing directory): the
+  final name is created only by the rename, so the Mirror keeps what it held and
+  the next Run tries again. It is not a network failure and is not retried; read
+  the reason and check the disk.
 - **Gallery**, read against the site's own list:
   - `gallery.officialTotal` — what the site says the gallery holds. `null` means
     the list call failed (`defects.gallerySourceUnavailable`), which makes every
@@ -182,8 +191,9 @@ Judge the report block by block:
   request; that class is retried once too, so a timeout group means both
   attempts ran out. A `class: "not-an-image"` group points at what the CDN sent
   rather than at the request; if it refuses real Wallpapers, the check's windows
-  are the suspect, not the file. The next Run is the retry for anything that
-  failed.
+  are the suspect, not the file. A `class: "write"` group points at the disk or
+  the destination path rather than at the CDN: the bytes were fetched and
+  accepted. The next Run is the retry for anything that failed.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
   unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
   checked is not the same as checked-and-clean**.
@@ -226,11 +236,12 @@ Reading traps — the numbers that get misread:
   list. Aggregation beyond that is not yet automated.
 
 Optimization leads to look for: low `rescueRate` ⇒ the transient retry or the
-403 header policy;
+403 branch's header policy;
 `failureGroups` dominated by one status or class ⇒ that status's or class's
 handling (a `timeout` group ⇒ the CDN is stalling the response, not rejecting
 the request; a `not-an-image` group ⇒ fetch one of the URLs by hand first — the
-check refusing a real image is a false reject, not a CDN fact); high
+check refusing a real image is a false reject, not a CDN fact; a `write` group ⇒
+the disk or the destination path, not the CDN); high
 `avgDownloadMs` ⇒ batch-size/parallelism tuning;
 `gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
 the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;

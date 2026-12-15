@@ -36,8 +36,9 @@ src/                             — the program's source root (a layout, not a 
 │   ├── discovery/
 │   │   └── discovery.ts         — Discovery: turns the Gallery list into the Run's ImageAsset set, the report's Discovery counters and the Site asset check (the list request itself stays in source/re1999/gallery-client.ts; unit-tested)
 │   ├── download/
-│   │   ├── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired; each attempt is bounded by a deadline derived from the declared length (downloadBudgetMs: a 25 KB/s rate floor, a 60 s floor, a 10 min ceiling, and a flat 5 min when no length is declared; a header budget then a body budget share one abort controller); a transient failure — a 403, a 5xx, a rejected request or a timeout — gets one more attempt immediately (at most two attempts per download, only the 403 escalating the browser headers, every other class resending the first attempt's), while a permanent failure (any other 4xx, a failed write, a body that is not an image) fails once; the body is checked by image-check before the write and a refusal never calls it; a failed outcome carries its class — `timeout` when the deadline aborted it, `http` for a status, `not-an-image` when the bytes failed the check, `network` for a rejected request or failed write — and the batch logs it — no session (unit-tested)
-│   │   └── image-check.ts       — the write-time image check: a head table (JPEG `FF D8 FF`, PNG, GIF, WebP) and the tail rules with their tolerance windows (JPEG's end-of-image within the last 512 bytes, PNG's IEND within 64, GIF's 0x3B within 64, WebP's RIFF length equal to the actual length minus eight), on bytes already in memory; no image library, no second runtime; exercised by download.test.ts
+│   │   ├── download-budget.ts   — the pure budget policy: the 25 KB/s rate floor, the 60 s floor, the 10 min ceiling, the flat 5 min cap when no length is declared, and downloadBudgetMs(declaredLength), the one budget an attempt spends (unit-tested)
+│   │   ├── download.ts          — parallel batch downloads of the Run's ImageAssets, grouped inputs with the injected client, site and atomic write — the bytes are handed to the mechanism, not written here; the skip asks isPresentWallpaperFile, so a 0-byte file is fetched again and the batch logs one untracked warning naming what it repaired; one attempt spends one budget from download-budget.ts — the header phase is bounded by the 60 s floor and the body timer gets the remainder of downloadBudgetMs(declaredLength) counted from the attempt's start, both sharing one abort controller; one classifier decides every failure's class, status and retryability for both the retry rule and the failed outcome; a transient failure — a 403, a 5xx, a rejected request or a timeout — gets one more attempt immediately (at most two attempts per download, only the 403 branch escalating the browser headers, every other class resending the first attempt's), while a permanent failure (any other 4xx, a failed write, a body that is not an image) fails once; the body is checked by image-check before the write and a refusal never calls it; a failed outcome carries its class — `timeout` when the deadline aborted it, `http` for a status, `not-an-image` when the bytes failed the check, `network` for a rejected request, `write` for a failed write — and the batch logs it — no session (unit-tested)
+│   │   └── image-check.ts       — the write-time image check: a head table (JPEG `FF D8 FF`, PNG, GIF, WebP) and the tail rules with their tolerance windows (JPEG's end-of-image within the last 512 bytes, PNG's IEND within 64, GIF's 0x3B within 64, WebP's RIFF length equal to the actual length minus eight), on bytes already in memory; no image library, no second runtime; unit-tested
 │   ├── gallery/
 │   │   └── gallery-state.ts     — the cross-run id set and the mirror check, as rules only; the snapshot carries each directory entry's name and byte count (null when unreadable), so the rule decides presence (unit-tested)
 │   ├── report/
@@ -58,9 +59,10 @@ src/                             — the program's source root (a layout, not a 
     └── storage/
         ├── atomic-write.ts      — the one atomic write: the payload goes to a hidden temporary sibling (`.` + final name + `.` + a unique token + `.part`), then a same-volume rename creates the final name; no fsync, a failure commits nothing, a leftover is never deleted; the Gallery state, the layout marker and Download write through it (unit-tested)
         ├── data-layout.ts       — the arrangement inside the data directory: images/, logs/, the layout.json version marker (written through the atomic write), and the forward-only same-volume rename of a pre-#80 checkout (unit-tested; never deletes)
+        ├── error-code.ts        — the one Node error-code reading the storage mechanisms share: whether an unknown thrown value is an error with a given `code` (unit-tested)
         ├── gallery-state-file.ts — the Gallery state file's read and atomic write: images/.gallery-state.json, with a missing, corrupt or superseded record read as "no record yet" (unit-tested)
         ├── mirror-size.ts       — the Mirror's total size in bytes for the terminal summary: the directory read and the stat sum, with core's Wallpaper-name rule injected (unit-tested)
-        └── run-claim.ts         — the one-Run-per-data-directory claim: one OS-held name hashed from the resolved data directory (a Windows named pipe, or a Linux abstract Unix socket), exclusive on bind and released when its holder closes or dies; no file, no staleness rule, and a typed refusal in the data-layout house style (unit-tested)
+        └── run-claim.ts         — the one-Run-per-data-directory claim: one OS-held name hashed from the resolved data directory (a Windows named pipe on the supported platform, or a Linux abstract Unix socket for CI/test-platform support), exclusive on bind and released when its holder closes or dies; no file, no staleness rule, and a typed refusal in the data-layout house style (unit-tested)
 tests/                       — mirrors the sources it tests
 ├── src/
 │   ├── layer-boundary.test.ts — the import graph of src/ over the whole tree: the four layers' one-way edges and the infrastructure → core allow-list; the enforcement of ADR 0026 (#162)
@@ -80,7 +82,9 @@ tests/                       — mirrors the sources it tests
 │   │   ├── discovery/
 │   │   │   └── discovery.test.ts
 │   │   ├── download/
-│   │   │   └── download.test.ts
+│   │   │   ├── download-budget.test.ts — the budget's corners: the floor, the rate-derived middle, the ceiling and the no-length cap
+│   │   │   ├── download.test.ts
+│   │   │   └── image-check.test.ts — the head table, the tail windows and the WebP RIFF length as direct cases
 │   │   ├── gallery/
 │   │   │   └── gallery-state.test.ts
 │   │   ├── report/
@@ -101,6 +105,7 @@ tests/                       — mirrors the sources it tests
 │       └── storage/
 │           ├── atomic-write.test.ts — the write's observable state: a final name only through the rename, an existing target replaced, a failure leaves it untouched and its temporary file behind, and the name's three properties read from the Mirror's side
 │           ├── data-layout.test.ts
+│           ├── error-code.test.ts
 │           ├── gallery-state-file.test.ts
 │           ├── mirror-size.test.ts — the summary's Mirror size: Wallpaper files only, `null` without a Mirror
 │           └── run-claim.test.ts — the claim's own promise: a second claim on one data directory fails, releasing the first frees it, two data directories stay independent, and two spellings resolve to one claim
@@ -168,12 +173,14 @@ the data directory is ever deleted by the program (ADR 0019).
 
 A Run also claims its resolved data directory for its lifetime
 (`src/infrastructure/storage/run-claim.ts`): one OS-held name, a Windows named
-pipe or a Linux abstract Unix socket, hashed from the resolved path, exclusive on
-bind and released when the Run ends or the process dies. A second Run on one
-directory refuses before it writes anything, while a Run on another root and
-`check` (which takes no claim) proceed; no file is created and nothing is
-deleted. The decision and its rejected alternatives are in
-`docs/notes/concurrent-runs.md` (#182).
+pipe — the program's supported platform — or, on Linux only as CI/test-platform
+support, an abstract Unix socket with the same no-file, exclusive and
+released-on-close properties; other POSIX platforms are refused. The name is
+hashed from the resolved path, exclusive on bind and released when the Run ends
+or the process dies. A second Run on one directory refuses before it writes
+anything, while a Run on another root and `check` (which takes no claim) proceed;
+no file is created and nothing is deleted. The decision and its rejected
+alternatives are in `docs/notes/concurrent-runs.md` (#182).
 
 The configuration lives in `src/infrastructure/config/`: `config-read.ts` is the
 schema's one home and reads `.env` and `data/user.env` over the schema's defaults

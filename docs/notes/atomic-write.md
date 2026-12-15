@@ -33,10 +33,14 @@ write.
   `.1012.jpg.3f9c-….part`. The leading dot keeps it out of the Mirror's file
   list, which already ignores dot-prefixed entries. The `.part` suffix keeps it
   out of the Wallpaper-file test and therefore out of the Mirror's total size,
-  because that test keys on the extension. The unique token keeps two concurrent
-  Runs from writing the same temporary file and renaming each other's half-file
-  into place. Change any of the three and an interrupted Run reports a false
-  Mirror gap, a false Mirror size, or a corrupted file.
+  because that test keys on the extension. The unique token keeps a new write
+  from colliding with a leftover `.part` an interrupted Run left behind: the
+  program never deletes leftovers, and a fixed name would let the next write
+  reuse one and rename a half-file into place. Concurrent Runs are not the
+  remaining reason — since #182 a second Run on one data directory is refused
+  before it writes anything (`docs/notes/concurrent-runs.md`). Change any of the
+  three and an interrupted Run reports a false Mirror gap, a false Mirror size,
+  or a corrupted file.
 - **A failed write commits nothing, and a leftover temporary file is left in
   place.** The program never deletes; the half-written temporary file is the
   owner's to remove. The name's three properties make it invisible to the
@@ -114,7 +118,9 @@ write.
 - **A fixed temporary name.** Two concurrent Runs would write the same temporary
   file and could rename each other's half-file into place — exactly the
   corruption this change removes. The unique token costs nothing and is the
-  property that makes concurrency safe.
+  property that makes writes safe. Since #182 concurrent Runs are refused
+  (`docs/notes/concurrent-runs.md`); the token still earns its place by keeping a
+  new write away from a leftover from an interrupted Run.
 - **`fsync`, and power-loss durability.** Rejected for now, for the reason in
   Settled: the defect is an in-process write that does not finish, and a flush per
   file over a thousand files is the wrong price for a failure mode this defect
