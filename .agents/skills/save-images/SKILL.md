@@ -173,9 +173,11 @@ Judge the report block by block:
   `gallerySourceUnavailable` is set, then check the endpoint by hand.
   `persistentFailures` / `emptyFiles` are Download-side. `persistentFailures`
   counts the failures whose `retried` is true — a second attempt was made and
-  still failed — whatever the class; a `download.statusHistogram` full of 403s
-  points at the CDN's header policy (the 403 branch of Transient retry), not at
-  a session: no Cookie header is sent any more. A `failureGroups` group carrying
+  still failed — whatever the class; `emptyFiles` cannot come from a current Run
+  (an empty body is refused as `not-an-image` before the write), so only an old
+  log carries it. A `download.statusHistogram` full of 403s points at the CDN's
+  header policy (the 403 branch of Transient retry), not at a session: no Cookie
+  header is sent any more. A `failureGroups` group carrying
   `class: "timeout"` points at responses that stalled rather than at the
   request; that class is retried once too, so a timeout group means both
   attempts ran out. A `class: "not-an-image"` group points at what the CDN sent

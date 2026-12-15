@@ -58,9 +58,11 @@ write.
   therefore re-downloaded on the next Run instead of being stepped over.
   Consequence, deliberate: a 0-byte file the Gallery list does not name is no
   longer an `extraOnDisk` defect — it is not a Wallpaper, and a defect line about
-  it would be noise. An empty body from the server is still written as an empty
-  file and still reported through the existing `emptyFiles` defect and its metric
-  pair: the write completed, the payload was bad.
+  it would be noise. An empty body from the server no longer reaches this
+  mechanism: since #181 the download's write-time check refuses it as
+  `not-an-image` before the atomic write is called. The existing `emptyFiles`
+  defect and its metric pair remain for a log written before that check (and for
+  a mechanism that completes a write with no bytes).
 - **The report's shape does not change.** No new key and no new defect class for
   a repair. The repaired entry appears as an `ok` outcome where it used to be
   `skipped`, and the Run logs one console warning naming the repaired files — a
