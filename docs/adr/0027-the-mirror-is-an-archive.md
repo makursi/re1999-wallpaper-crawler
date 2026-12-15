@@ -66,9 +66,9 @@ derived from an id.
 ### One computation, five buckets, one ledger
 
 One computation in the gallery rule partitions today's official names, the
-state's historical names (and, once #188 lands, the owner's assertion) and the
-Mirror's complete files into five buckets: listed present, listed missing,
-retired present, retired absent and unknown. The ledger is what the tests pin:
+state's historical names and the owner's assertion, plus the Mirror's complete
+files, into five buckets: listed present, listed missing, retired present,
+retired absent and unknown. The ledger is what the tests pin:
 
 ```
 disk files    = listed present + retired present + unknown

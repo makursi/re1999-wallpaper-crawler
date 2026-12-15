@@ -15,9 +15,9 @@
   stage. Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the archive
   check against the data directory's `images/`, and the cross-run memory of
-  which entries and file names have been seen. The state keeps the ids and
-  names history; the Mirror is an archive of every Wallpaper the site has
-  listed (ADR 0027).
+  which entries and file names have been seen. The state keeps the ids, the
+  names history and the owner's asserted names; the Mirror is an archive of
+  every Wallpaper the site has listed (ADR 0027).
   Owns: `src/core/source/re1999/gallery-client.ts` (the list request) and
   `src/core/source/re1999/gallery-schema.ts` (its payload and completeness),
   `src/core/gallery/gallery-state.ts` (`<data>/images/.gallery-state.json`);
@@ -47,11 +47,12 @@
   (`{count: 0, urls: []}`) whenever the list was read and `null` when it was not.
 - **Gallery list ↔ Mirror**: the Mirror is an archive, not a snapshot of
   today's list (ADR 0027). Today's list decides what is missing; the Gallery
-  state's name history decides which unlisted file is a retired entry and
-  which file has never been listed; the rule partitions today's list, the
-  history and the complete files on disk into the five ledger buckets
-  (listed present/missing, retired present/absent, unknown). `missing` and
-  `extra` keep their meanings, and `retiredOnDisk` is a subset of `extra`.
+  state's name history and the owner's asserted names decide which unlisted
+  file is a retired entry and which file has never been listed or asserted;
+  the rule partitions today's list, the history, the assertion and the
+  complete files on disk into the five ledger buckets (listed present/missing,
+  retired present/absent, unknown). `missing` and `extra` keep their meanings,
+  and `retiredOnDisk` is a subset of `extra`.
 - **Gallery list → Discovery**: one Run's URL set is the list, so
   `discovery.coverage` was always `1` when the list was read and `null` when it
   was not; #161 retired the key, because it could not vary (ADR 0018).
@@ -77,7 +78,7 @@
 | Wallpaper URL set / Site asset / presence rule | `src/core/wallpaper-url.ts` |
 | Gallery list request (site endpoint)           | `src/core/source/re1999/gallery-client.ts` |
 | Gallery list payload and completeness          | `src/core/source/re1999/gallery-schema.ts` |
-| Gallery state (ids + names) + Mirror buckets   | `src/core/gallery/gallery-state.ts` |
+| Gallery state (ids + names + asserted) + Mirror buckets | `src/core/gallery/gallery-state.ts` |
 | Analysis/report                                | `src/core/report/report.ts` |
 | Run log reader and verdict                     | `src/core/report/run-log.ts` |
 | Newest Run log and the file probe              | `src/core/run-log-file.ts` |

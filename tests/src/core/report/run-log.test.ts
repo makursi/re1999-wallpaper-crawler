@@ -176,6 +176,7 @@ function stateOf(over: Partial<GalleryState> = {}): GalleryState {
     version: 1,
     ids: [1012, 1013],
     names: ['1012.jpg', '1013.jpg'],
+    asserted: [],
     updatedAt: '2026-10-18T01:07:09.045Z',
     runId: RUN_ID,
     ...over,

@@ -48,8 +48,8 @@ today's list.
   names, and a file name cannot be derived from an id (625 of 1001 measured
   names do not begin with their entry's id).
 - **The five buckets come from one computation.** Today's official names, the
-  state's name history (and, once #188 lands, the owner's assertion) and the
-  Mirror's complete files are partitioned by `classifyMirror` in
+  state's name history and the owner's assertion, plus the Mirror's complete
+  files, are partitioned by `classifyMirror` in
   `src/core/gallery/gallery-state.ts` (#186):
   - **listed present** — named by today's list and complete on disk;
   - **listed missing** — named by today's list and not complete on disk;
@@ -103,14 +103,14 @@ today's list.
   make one class of file silent. The bridge is the owner's assertion — one
   documented edit of `asserted` naming those files, after which the archive
   treats them as retired. Without the assertion they remain unknown, which is
-  honest, and the runbook says so. The assertion field is #188's; this note
-  and ADR 0027 settle its shape (a name list beside the observations, still
-  counted and classified, never a hiding place).
+  honest, and the runbook says so. The assertion field landed in #188; this
+  note and ADR 0027 settle its shape (a name list beside the observations,
+  still counted and classified, never a hiding place).
 - **Records.** ADR 0027 records the archive contract; the glossary's `Mirror`,
   `Retired entry`, `Unknown file`, `Ever listed`, `Mirror gap` and
   `Gallery state` carry the vocabulary; the runbook reads the new keys; the
   slice is #186 (state names, five buckets, report keys), #187 (verdict) and
-  #188 (owner assertion).
+  #188 (the owner assertion and the runbook's one-time edit).
 
 ## Open
 
@@ -126,8 +126,9 @@ today's list.
   fallback is the current presence rule (#172).
 - **The three files older than the history.** Until the owner writes them
   into `asserted`, they are unknown to the program and are reported as unknown.
-  What settles it is the one-time edit; the fallback is to stay honest about
-  what the program has not been told rather than infer it from a file name.
+  The state now carries the field and the runbook documents the one-time edit;
+  what settles it is that edit, and the fallback is to stay honest about what
+  the program has not been told rather than infer it from a file name.
 
 ## Rejected
 

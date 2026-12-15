@@ -38,6 +38,7 @@ describe('mergeGalleryStats', () => {
       version: 1,
       ids: [1011, 1012],
       names: ['1011.jpg', '1012.jpg'],
+      asserted: [],
       updatedAt: '2026-09-16T00:00:00.000Z',
       runId: 'run-1',
     })
@@ -61,6 +62,7 @@ describe('mergeGalleryStats', () => {
       version: 1 as const,
       ids: [1010, 1011],
       names: ['1010.jpg', '1011.jpg'],
+      asserted: [],
       updatedAt: '2026-09-15T00:00:00.000Z',
       runId: 'run-1',
     }
@@ -86,6 +88,7 @@ describe('mergeGalleryStats', () => {
       version: 1 as const,
       ids: [1010, 1011, 1012],
       names: ['1010.jpg', '1011.jpg', '1012.jpg'],
+      asserted: [],
       updatedAt: '2026-09-15T00:00:00.000Z',
       runId: 'run-1',
     }
@@ -213,6 +216,7 @@ describe('mergeGalleryStats', () => {
       version: 1 as const,
       ids: [1001, 1002, 1003],
       names: ['1001.jpg', '1002.jpg', '1003.jpg'],
+      asserted: [],
       updatedAt: '2026-09-15T00:00:00.000Z',
       runId: 'run-1',
     }
@@ -239,6 +243,62 @@ describe('mergeGalleryStats', () => {
       retiredMissingFromDisk: { count: 1, files: ['1002.jpg'] },
     })
   })
+
+  it('counts an asserted name in everListed and classifies it as retired', () => {
+    const previous = {
+      version: 1 as const,
+      ids: [1001, 1002, 1003],
+      names: ['1003.jpg'],
+      asserted: ['1002.jpg', '1001.jpg'],
+      updatedAt: '2026-09-15T00:00:00.000Z',
+      runId: 'run-1',
+    }
+    const list = listOf([1003, '1003.jpg'])
+    const { state, stats } = mergeGalleryStats(
+      previous,
+      { list, diskFiles: files(['1001.jpg', 10], ['1003.jpg', 20], ['stray.jpg', 30]) },
+      'run-2',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    // An asserted name is an ever-listed name even though no observed list
+    // named it; an asserted file on disk is retired art, an asserted name not
+    // on disk is a retired entry missing from disk, and neither is unknown.
+    expect(stats.everListed).toBe(3)
+    expect(stats.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: { count: 2, files: ['1001.jpg', 'stray.jpg'] },
+      retiredOnDisk: { count: 1, files: ['1001.jpg'] },
+      retiredMissingFromDisk: { count: 1, files: ['1002.jpg'] },
+    })
+    // The assertion keeps its provenance: it is not merged into `names`.
+    expect(state.names).toEqual(['1003.jpg'])
+  })
+
+  it('preserves the owner assertion unchanged through a Run', () => {
+    const previous = {
+      version: 1 as const,
+      ids: [1001, 1002],
+      names: ['1001.jpg'],
+      asserted: ['1002.jpg', '1001.jpg'],
+      updatedAt: '2026-09-15T00:00:00.000Z',
+      runId: 'run-1',
+    }
+    const list = listOf([1003, '1003.jpg'])
+
+    const { state, stats } = mergeGalleryStats(
+      previous,
+      { list, diskFiles: files(['1003.jpg', 20]) },
+      'run-2',
+      '2026-09-16T00:00:00.000Z',
+    )
+
+    // Same names, same order: the owner's assertion is kept beside the
+    // observations, never sorted, pruned or folded into the name history.
+    expect(state.asserted).toEqual(['1002.jpg', '1001.jpg'])
+    expect(state.names).toEqual(['1001.jpg', '1003.jpg'])
+    expect(stats.everListed).toBe(3)
+  })
 })
 
 describe('classifyMirror', () => {
@@ -247,7 +307,7 @@ describe('classifyMirror', () => {
     const history = ['1001.jpg', '1002.jpg', '1003.jpg']
     const diskFiles = files(['1001.jpg', 10], ['1003.jpg', 20], ['1004.jpg', 0], ['stray.jpg', 30])
 
-    const buckets = classifyMirror(list, history, diskFiles)
+    const buckets = classifyMirror(list, history, diskFiles, [])
 
     expect(buckets).toEqual({
       listedPresent: ['1003.jpg'],
@@ -278,10 +338,36 @@ describe('classifyMirror', () => {
 
   it('treats a missing names history as no retired entries, so every extra is unknown', () => {
     const list = listOf([1001, '1001.jpg'])
-    const buckets = classifyMirror(list, [], files(['1001.jpg', 10], ['stray.jpg', 20]))
+    const buckets = classifyMirror(list, [], files(['1001.jpg', 10], ['stray.jpg', 20]), [])
 
     expect(buckets.retiredPresent).toEqual([])
     expect(buckets.retiredAbsent).toEqual([])
+    expect(buckets.unknown).toEqual(['stray.jpg'])
+  })
+
+  it('counts asserted names in the ledger and never puts them in unknown', () => {
+    const list = listOf([1003, '1003.jpg'], [1004, '1004.jpg'])
+    const history = ['1003.jpg']
+    const asserted = ['1001.jpg', '1002.jpg']
+    const diskFiles = files(['1001.jpg', 10], ['1003.jpg', 20], ['1004.jpg', 0], ['stray.jpg', 30])
+
+    const buckets = classifyMirror(list, history, diskFiles, asserted)
+
+    expect(buckets).toEqual({
+      listedPresent: ['1003.jpg'],
+      listedMissing: ['1004.jpg'],
+      retiredPresent: ['1001.jpg'],
+      retiredAbsent: ['1002.jpg'],
+      unknown: ['stray.jpg'],
+    })
+    const everListed = new Set([...history, ...asserted, '1003.jpg', '1004.jpg'])
+    expect(everListed.size).toBe(4)
+    expect(
+      buckets.listedPresent.length +
+        buckets.listedMissing.length +
+        buckets.retiredPresent.length +
+        buckets.retiredAbsent.length,
+    ).toBe(everListed.size)
     expect(buckets.unknown).toEqual(['stray.jpg'])
   })
 })
