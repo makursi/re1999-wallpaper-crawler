@@ -39,7 +39,8 @@ whole spec.
   recovered after a wait", and a Run of a thousand files cannot afford to
   sleep. `retried` keeps its meaning — a second attempt was made — and a 403 on
   the second attempt is not retried again. One retry rule with a per-class
-  header policy: the 403 escalation is a branch of it, not a second mechanism.
+  header policy: the 403 escalation is a branch of it, not a second mechanism. A
+  failed outcome after the retry carries `retried: true` whatever its class.
 - **A download is committed only if it is an image** (#181). The head names the
   format: JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, and WebP
   `52 49 46 46` with `WEBP` at offset 8 — the formats the Wallpaper-file
@@ -73,22 +74,24 @@ whole spec.
   report key, and `emptyFiles`, `persistentFailures`, `statusHistogram` and the
   Mirror gap are unchanged. The per-file warn line carries the class beside the
   status and the reason.
-- **The retry's name changes** (#180). The glossary's `403 retry` becomes
+- **The retry's name changes** (#180). The glossary's `403 retry` is now
   `Transient retry`: one more attempt after a transient failure, with 403 the
-  case that escalates the headers. The runbook's reading of the rescued-retry
-  and persistent-failure numbers follows the new name and the wider classes.
+  case that escalates the headers. The runbook reads the rescued-retry and
+  persistent-failure numbers under the new name and the wider classes.
 - **What is deliberately not a knob.** There is no configuration key for the
   deadline, the rate, the retry count or the retry budget. A knob moves the
   decision into every user's environment file and out of the Run's config
   snapshot, and these numbers describe the program's own policy rather than the
   owner's setup.
 - **The worst case is stated.** A pathological CDN can cost two budgets per
-  file, because of the retry. With four downloads in flight that is a slow Run,
+  file, because of the retry: each attempt carries its own deadline, so a
+  download whose two attempts both time out costs two budgets — up to 20 minutes
+  at the ten-minute ceiling. With four downloads in flight that is a slow Run,
   not a lost one — and the report now says `timeout` when it happens.
 - **Records and no ADR.** This note and the `HISTORY.md` entry carry the
   decision; the glossary's `Download outcome` states the class (#178) and
-  `Transient retry` replaces `403 retry` when #180 lands. The change is narrow
-  and cheap to reverse, which is the case the repository's ADR bar exempts.
+  `Transient retry` replaced `403 retry` (#180). The change is narrow and cheap
+  to reverse, which is the case the repository's ADR bar exempts.
 
 ## Open
 

@@ -7,7 +7,7 @@
 // rule module never opens a socket and never chooses an implementation (#159).
 //
 // What a client is *for* stays with the caller: Download decides the headers and
-// the 403 retry, the Gallery client decides the body and the timeout. This
+// the transient retry, the Gallery client decides the body and the timeout. This
 // module only says which implementation answers.
 
 import { fetch } from 'undici'
