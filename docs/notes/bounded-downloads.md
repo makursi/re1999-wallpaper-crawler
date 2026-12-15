@@ -35,11 +35,11 @@ whole spec.
   phase is the one a slow drip cannot survive. An abort is the failure and is
   classified `timeout`, not `network`.
 - **Four transient classes get one more attempt, and only those** (#180): a 403
-  (whose branch escalates to the full browser headers), a 5xx (500, 502, 503,
-  504), a rejected request (class `network`) and a timeout. At most two attempts
-  per download. No other 4xx including 404 and 410, a body that is not an image
-  and a failed write are not retried — the next Run is their retry. There is no
-  delay between attempts:
+  (whose branch escalates to the full browser headers), any 5xx (the whole class,
+  not four named statuses), a rejected request (class `network`) and a timeout.
+  At most two attempts per download. No other 4xx including 404 and 410, a body
+  that is not an image and a failed write are not retried — the next Run is their
+  retry. There is no delay between attempts:
   the retry's value is "this time the connection held", not "the server
   recovered after a wait", and a Run of a thousand files cannot afford to
   sleep. `retried` keeps its meaning — a second attempt was made — and a 403 on
@@ -84,8 +84,10 @@ whole spec.
   reader tolerates an old log whose groups are `{ status, count }` only. Everything
   else in the report keeps its meaning: no new defect class, no new top-level
   report key, and `emptyFiles`, `persistentFailures`, `statusHistogram` and the
-  Mirror gap are unchanged. The per-file warn line carries the class beside the
-  status and the reason.
+  Mirror gap are unchanged — with one consequence worth naming: an empty body is
+  now refused as `not-an-image` before the write, so `emptyFiles` can no longer
+  come from a current Run and only an old log carries it. The per-file warn line
+  carries the class beside the status and the reason.
 - **The retry's name changes** (#180). The glossary's `403 retry` is now
   `Transient retry`: one more attempt after a transient failure, with 403 the
   case that escalates the headers. The runbook reads the rescued-retry and

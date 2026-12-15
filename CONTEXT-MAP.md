@@ -9,8 +9,10 @@
   `src/core/source/re1999/gallery-client.ts`. Vocabulary in CONTEXT.md → Discovery.
 - **Download** — consumes Discovery's Wallpaper assets and hands the bytes to the
   atomic write, which puts them in the Mirror. Owns:
-  `src/core/download/download.ts`; orchestrated by RunService's Download stage.
-  Vocabulary in CONTEXT.md → Download.
+  `src/core/download/download.ts`, its budget policy
+  (`src/core/download/download-budget.ts`) and its write-time image check
+  (`src/core/download/image-check.ts`); orchestrated by RunService's Download
+  stage. Vocabulary in CONTEXT.md → Download.
 - **Gallery tracking** — the site's own inventory of the gallery, the mirror
   check against the data directory's `images/`, and the cross-run memory of
   which entries have been seen.

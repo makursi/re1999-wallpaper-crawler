@@ -127,9 +127,13 @@ Judge the report block by block:
   by `status` when the failure had one and by `class` when it did not, so a
   rejected request — `class: "network"`, no status — is countable there (#178).
   An entry whose `retried` is true is one the Transient retry was tried on and
-  still failed — a 403, a 5xx, a rejected request or a timeout. A 404, a 410,
-  any other 4xx, a failed write and a body that is not an image are never
-  retried, so their `retried` is false. An entry that was an empty file before
+  still failed: the first attempt failed with a transient class (a 403, a 5xx, a
+  rejected request or a timeout), so one more attempt ran, and that attempt
+  failed too — whatever its own class. A 404, a 410, any other 4xx, a failed
+  write and a body that is not an image are never retried as the first failure,
+  so they carry `retried: false` — but a second attempt that ends in one of them
+  still carries `retried: true`, because it followed a transient first failure.
+  An entry that was an empty file before
   this Run appears as `ok`, not `skipped`, and the Run log carries one untracked
   warning naming the files it repaired (#172). A `class: "timeout"` failure is
   one the download's deadline aborted: the attempt spent its one budget — the
