@@ -1,4 +1,4 @@
-// ── The wallpaper command, driven end to end against a stub origin (#143, #160) ──
+// ── The wallpaper command, driven end to end against a stub origin (#143, #160, #182) ──
 //
 // The command is the whole program — `pnpm wallpaper run` asks the Gallery list,
 // downloads its Wallpapers, writes the Run log and ends it with the report;
@@ -16,7 +16,11 @@
 // events with it, and every Wallpaper the list named on disk in the Mirror. It
 // also pins the two things the one command adds: `check` still answers from the
 // Run log the Run wrote, and a bare `pnpm wallpaper` is refused instead of
-// starting a Run.
+// starting a Run. And it pins the one-Run-per-data-directory claim (#182): a
+// second Run on the same root is refused while the first is held at the Gallery
+// list, the first Run's log is the only file a refused start leaves, a killed
+// holder releases the claim, two data roots do not conflict, and `check` takes
+// no claim.
 
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
@@ -73,11 +77,33 @@ const WALLPAPERS = [
 /** A hung command is killed below the test's own limit, so its output is reported. */
 const RUN_TIMEOUT_MS = 60_000
 
-/** The roots and stub servers every case cleans up, even when it threw midway. */
+/** The roots, stub servers, commands and held responses every case cleans up. */
 const roots: string[] = []
 const servers: http.Server[] = []
+/** Commands that have not closed; a failed test must not leave one running. */
+const children = new Set<ChildProcess>()
+/** Release functions for held stub responses, so a failed test unblocks its stub. */
+const holds: (() => void)[] = []
 
 afterEach(async () => {
+  // Kill first: a live child holds its Run log open, and on Windows the root
+  // cannot be removed under it.
+  await Promise.all(
+    [...children].map(
+      child =>
+        new Promise<void>(resolve => {
+          if (child.exitCode !== null || child.signalCode !== null) {
+            resolve()
+            return
+          }
+          child.once('close', () => resolve())
+          child.kill()
+        }),
+    ),
+  )
+  // A held request whose client died cannot be answered; unblock the stub
+  // anyway so its close callback is not waiting on the gate.
+  for (const release of holds.splice(0)) release()
   for (const server of servers.splice(0)) {
     await new Promise<void>(resolve => {
       server.close(() => resolve())
@@ -93,6 +119,39 @@ afterEach(async () => {
 interface Stub {
   origin: string
   requests: string[]
+  /**
+   * The first Gallery list response, held for a test that needs a Run in flight;
+   * `null` when the stub answers immediately. `arrived` resolves once that
+   * request reached the server, and `resolve` lets the response go.
+   */
+  heldList: HeldList | null
+}
+
+/** A promise a test resolves itself: the gate a held stub response waits on. */
+interface Deferred {
+  promise: Promise<void>
+  resolve: () => void
+}
+
+/** A held first list response: the gate, and when its request has arrived. */
+interface HeldList extends Deferred {
+  arrived: Promise<void>
+}
+
+/** The placeholder `deferred()` starts with; the promise executor replaces it. */
+function noop(): void {}
+
+function deferred(): Deferred {
+  let resolve = noop
+  const promise = new Promise<void>(resolvePromise => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
+}
+
+interface StubOptions {
+  /** Hold the first Gallery list response until the test releases it. */
+  holdFirstList?: boolean
 }
 
 /**
@@ -101,23 +160,41 @@ interface Stub {
  * tolerated), and answers each Wallpaper URL with the bytes the Mirror must
  * later hold. It binds an ephemeral port on loopback only.
  */
-function startStub(): Promise<Stub> {
+function startStub(options: StubOptions = {}): Promise<Stub> {
   const requests: string[] = []
+  const hold = options.holdFirstList === true ? deferred() : null
+  const arrived = hold === null ? null : deferred()
+  if (hold !== null) holds.push(hold.resolve)
+  let holdUsed = false
   const server = http.createServer((request, response) => {
     requests.push(`${request.method ?? ''} ${request.url ?? ''}`)
 
     if (request.method === 'POST' && request.url === GALLERY_LIST_PATH) {
       // One request carries the whole gallery, in the site's own shape.
       request.resume()
-      const origin = `http://${request.headers.host ?? '127.0.0.1'}`
-      const pageData = WALLPAPERS.map(wallpaper => ({
-        id: wallpaper.id,
-        // The real payload carries it; the schema deliberately ignores it.
-        title: null,
-        pictureUrl: `${origin}${wallpaper.path}`,
-      }))
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ code: 200, data: { total: pageData.length, pageData } }))
+      const answer = (): void => {
+        try {
+          const origin = `http://${request.headers.host ?? '127.0.0.1'}`
+          const pageData = WALLPAPERS.map(wallpaper => ({
+            id: wallpaper.id,
+            // The real payload carries it; the schema deliberately ignores it.
+            title: null,
+            pictureUrl: `${origin}${wallpaper.path}`,
+          }))
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ code: 200, data: { total: pageData.length, pageData } }))
+        } catch {
+          // A killed client can make its response fail to write; the stub has
+          // answered everything it can.
+        }
+      }
+      if (hold !== null && arrived !== null && !holdUsed) {
+        holdUsed = true
+        arrived.resolve()
+        void hold.promise.then(answer)
+        return
+      }
+      answer()
       return
     }
 
@@ -145,9 +222,23 @@ function startStub(): Promise<Stub> {
         reject(new Error('the stub server has no TCP address'))
         return
       }
-      resolve({ origin: `http://127.0.0.1:${address.port}`, requests })
+      resolve({
+        origin: `http://127.0.0.1:${address.port}`,
+        requests,
+        heldList:
+          hold === null || arrived === null
+            ? null
+            : { promise: hold.promise, resolve: hold.resolve, arrived: arrived.promise },
+      })
     })
   })
+}
+
+/** The held first-list gate, or a failure saying the stub was not asked to hold. */
+function heldListOf(stub: Stub): HeldList {
+  const held = stub.heldList
+  if (held === null) throw new Error('the stub was started without a held first list request')
+  return held
 }
 
 /** The child's environment: this machine's, minus everything that would win. */
@@ -167,16 +258,23 @@ interface CommandOutcome {
   output: string
 }
 
+/** A real command process, and the promise that settles when it closes. */
+interface RunningCommand {
+  child: ChildProcess
+  outcome: Promise<CommandOutcome>
+}
+
 /**
- * Start the real command and wait for it to close. The child writes its stdout
- * and stderr into `outputFile` rather than a pipe: the test keeps the output for
- * a failure message without making the spawn depend on piped stdio.
+ * Start the real command and keep the handle, so a test that needs the command
+ * in flight can release or kill it while it is still running. The child writes
+ * its stdout and stderr into `outputFile` rather than a pipe: the test keeps the
+ * output for a failure message without making the spawn depend on piped stdio.
  */
-function runCommand(
+function startCommand(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   outputFile: string,
-): Promise<CommandOutcome> {
+): RunningCommand {
   const fd = fs.openSync(outputFile, 'w')
   let child: ChildProcess
   try {
@@ -189,8 +287,9 @@ function runCommand(
   } finally {
     fs.closeSync(fd)
   }
+  children.add(child)
 
-  return new Promise((resolve, reject) => {
+  const outcome = new Promise<CommandOutcome>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill()
       reject(
@@ -201,13 +300,25 @@ function runCommand(
     }, RUN_TIMEOUT_MS)
     child.once('error', error => {
       clearTimeout(timer)
+      children.delete(child)
       reject(error)
     })
     child.once('close', code => {
       clearTimeout(timer)
+      children.delete(child)
       resolve({ code, output: fs.readFileSync(outputFile, 'utf8') })
     })
   })
+  return { child, outcome }
+}
+
+/** Start the real command and wait for it to close. */
+async function runCommand(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  outputFile: string,
+): Promise<CommandOutcome> {
+  return startCommand(args, env, outputFile).outcome
 }
 
 /** A temporary installation: an empty application root and a data root of its own. */
@@ -219,6 +330,19 @@ function installation(prefix: string): { appRoot: string; dataRoot: string; inst
   const dataRoot = path.join(install, 'data')
   fs.mkdirSync(appRoot)
   return { appRoot, dataRoot, install }
+}
+
+/** The environment for a Run of one installation against one stub origin. */
+function runEnvironment(
+  install: { appRoot: string; dataRoot: string },
+  origin: string,
+): NodeJS.ProcessEnv {
+  return childEnvironment({
+    RE1999_APP_ROOT: install.appRoot,
+    RE1999_DATA_ROOT: install.dataRoot,
+    BASE_ORIGIN: origin,
+    LOG_LEVEL: 'info',
+  })
 }
 
 /** Whether a parsed value is a JSON object rather than a primitive or an array. */
@@ -526,5 +650,146 @@ describe('the wallpaper command as a real process', () => {
     expect(outcome.output).toContain(`Run id : ${FIXTURE_RUN_ID}`)
     expect(outcome.output).toContain('Verdict : clean')
     expect(outcome.output).toContain('Run report : present')
+  }, 120_000)
+})
+
+describe('one Run per data directory (#182)', () => {
+  it('refuses a second Run and lets the next start proceed after the first exits', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-claim-')
+    const stub = await startStub({ holdFirstList: true })
+    const held = heldListOf(stub)
+    const env = runEnvironment({ appRoot, dataRoot }, stub.origin)
+
+    // The first Run reaches the Gallery list and is held there, in flight.
+    const first = startCommand(['run'], env, path.join(install, 'first-output.log'))
+    await held.arrived
+
+    const logsDir = path.join(dataRoot, 'logs')
+    const firstLog = newestRunLogPath(logsDir)
+    if (firstLog === null) throw new Error('the held Run wrote no log')
+    const firstLogText = fs.readFileSync(firstLog, 'utf8')
+    const requestsBefore = [...stub.requests]
+
+    // The second Run on the same data directory is refused before it writes
+    // anything or asks the site anything.
+    const secondOutcome = await runCommand(['run'], env, path.join(install, 'second-output.log'))
+    if (secondOutcome.code !== 1) {
+      throw new Error(
+        `the second wallpaper command exited ${secondOutcome.code}, not 1\n${secondOutcome.output}`,
+      )
+    }
+    expect(secondOutcome.output).toContain('数据目录正被另一个 Run 占用')
+    expect(secondOutcome.output).toContain(path.resolve(dataRoot))
+    expect(secondOutcome.output).not.toContain('Fatal:')
+    expect(fs.readdirSync(logsDir)).toEqual([path.basename(firstLog)])
+    expect(fs.readFileSync(firstLog, 'utf8')).toBe(firstLogText)
+    expect(stub.requests).toEqual(requestsBefore)
+
+    // The first Run finishes and releases the claim with its process.
+    held.resolve()
+    const firstOutcome = await first.outcome
+    if (firstOutcome.code !== 0) {
+      throw new Error(
+        `the first wallpaper command exited ${firstOutcome.code}, not 0\n${firstOutcome.output}`,
+      )
+    }
+
+    // The next start on that data directory proceeds instead of being refused.
+    const thirdOutcome = await runCommand(['run'], env, path.join(install, 'third-output.log'))
+    if (thirdOutcome.code !== 0) {
+      throw new Error(
+        `the third wallpaper command exited ${thirdOutcome.code}, not 0\n${thirdOutcome.output}`,
+      )
+    }
+    expect(thirdOutcome.output).not.toContain('数据目录正被另一个 Run 占用')
+  }, 180_000)
+
+  it('releases the claim when the Run holding it is killed', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-claim-killed-')
+    const stub = await startStub({ holdFirstList: true })
+    const held = heldListOf(stub)
+    const env = runEnvironment({ appRoot, dataRoot }, stub.origin)
+    const first = startCommand(['run'], env, path.join(install, 'killed-output.log'))
+    await held.arrived
+
+    // No release and no cleanup file: the kernel frees the OS object.
+    first.child.kill()
+    await first.outcome
+
+    const nextOutcome = await runCommand(['run'], env, path.join(install, 'next-output.log'))
+    if (nextOutcome.code !== 0) {
+      throw new Error(
+        `the wallpaper command after a killed holder exited ${nextOutcome.code}, not 0\n${nextOutcome.output}`,
+      )
+    }
+    expect(nextOutcome.output).not.toContain('数据目录正被另一个 Run 占用')
+  }, 120_000)
+
+  it('runs two Runs on different data directories side by side', async () => {
+    const firstInstall = installation('run-entry-claim-first-')
+    const secondInstall = installation('run-entry-claim-second-')
+    const stub = await startStub({ holdFirstList: true })
+    const held = heldListOf(stub)
+    const first = startCommand(
+      ['run'],
+      runEnvironment(firstInstall, stub.origin),
+      path.join(firstInstall.install, 'first-output.log'),
+    )
+    await held.arrived
+
+    // A second data directory is a different claim: its Run reaches the list
+    // and finishes while the first one is still held.
+    const secondOutcome = await runCommand(
+      ['run'],
+      runEnvironment(secondInstall, stub.origin),
+      path.join(secondInstall.install, 'second-output.log'),
+    )
+    if (secondOutcome.code !== 0) {
+      throw new Error(
+        `the second data directory's Run exited ${secondOutcome.code}, not 0\n${secondOutcome.output}`,
+      )
+    }
+    expect(secondOutcome.output).not.toContain('数据目录正被另一个 Run 占用')
+
+    held.resolve()
+    const firstOutcome = await first.outcome
+    if (firstOutcome.code !== 0) {
+      throw new Error(
+        `the first data directory's Run exited ${firstOutcome.code}, not 0\n${firstOutcome.output}`,
+      )
+    }
+    expect(firstOutcome.output).not.toContain('数据目录正被另一个 Run 占用')
+  }, 120_000)
+
+  it('answers check while a Run holds the data directory', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-claim-check-')
+    const stub = await startStub({ holdFirstList: true })
+    const held = heldListOf(stub)
+    const env = runEnvironment({ appRoot, dataRoot }, stub.origin)
+    const first = startCommand(['run'], env, path.join(install, 'first-output.log'))
+    await held.arrived
+
+    // The check takes no claim: it reads the newest Run log and prints its
+    // verdict while that Run is still in flight.
+    const checkOutcome = await runCommand(['check'], env, path.join(install, 'check-output.log'))
+    expect(checkOutcome.output).toContain(
+      `Run log : ${newestRunLogPath(path.join(dataRoot, 'logs'))}`,
+    )
+    expect(checkOutcome.output).toContain('Verdict : defect')
+    expect(checkOutcome.output).toContain('Run report : MISSING')
+    expect(checkOutcome.output).not.toContain('数据目录正被另一个 Run 占用')
+    if (checkOutcome.code !== 1) {
+      throw new Error(
+        `the check subcommand exited ${checkOutcome.code}, not 1\n${checkOutcome.output}`,
+      )
+    }
+
+    held.resolve()
+    const firstOutcome = await first.outcome
+    if (firstOutcome.code !== 0) {
+      throw new Error(
+        `the first wallpaper command exited ${firstOutcome.code}, not 0\n${firstOutcome.output}`,
+      )
+    }
   }, 120_000)
 })

@@ -8,8 +8,10 @@
 //
 // Importing this module has no side effect: `main()` is the Run, and
 // `scripts/wallpaper.ts` awaits it when it dispatches `run`. The composition
-// root reads the configuration once and refuses an unusable configuration or an
-// unsupported data layout before anything is written.
+// root reads the configuration once, claims the resolved data directory, and
+// refuses an unusable configuration, a data directory another Run is using, or
+// an unsupported data layout before anything is written. This entry releases
+// that claim when the Run ends.
 
 import process from 'node:process'
 
@@ -21,15 +23,21 @@ import { printSummary } from './summary.js'
 /** Run one Run and print its summary; this entry owns the process's exit code. */
 export async function main(): Promise<void> {
   try {
-    const bootstrap = bootstrapRun()
+    const bootstrap = await bootstrapRun()
 
-    // A pre-#80 checkout's data was moved into the data directory by the layout
-    // step; say so before the Run's own records, as this entry always has.
-    printMigrations(bootstrap.migrated, line => process.stdout.write(`${line}\n`))
+    try {
+      // A pre-#80 checkout's data was moved into the data directory by the layout
+      // step; say so before the Run's own records, as this entry always has.
+      printMigrations(bootstrap.migrated, line => process.stdout.write(`${line}\n`))
 
-    const report = await executeRun(bootstrap)
-    const mirrorBytes = bootstrap.storage.mirrorSizeBytes(bootstrap.config.imagesDir)
-    printSummary(bootstrap.logger, report, mirrorBytes)
+      const report = await executeRun(bootstrap)
+      const mirrorBytes = bootstrap.storage.mirrorSizeBytes(bootstrap.config.imagesDir)
+      printSummary(bootstrap.logger, report, mirrorBytes)
+    } finally {
+      // Releasing before the process ends is the honest form; a crash or kill
+      // releases the OS object just the same.
+      bootstrap.claim.release()
+    }
   } catch (error) {
     reportFailure(error)
   }

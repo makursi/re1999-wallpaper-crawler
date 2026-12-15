@@ -1001,6 +1001,41 @@
 
 ---
 
+### 2026-12-15 — 同一数据目录一次只跑一个 Run：操作系统持有的占用（spec #177 / 票 #182）
+
+**触因**：同一个数据目录可以被两个 `wallpaper run` 同时启动，程序里没有「这个数据目录已有一个 Run」的概念，于是四个故障同源：同一秒启动的两个 Run 追加进同一份 Run 日志（名字是秒级时间戳），检查命令读一个文件却可能看到上一轮的 `run_report`；每个 Run 读 Gallery state、加上自己清单里的 id、整份写回，写入者覆盖另一个 Run 看到的 id 与 `runId`；一个 Run 的 Mirror gap 可能把另一个 Run 正在下载的壁纸报成缺失；第一次并发时两个 Run 都把自己报成首轮。原子写（`docs/notes/atomic-write.md`）已经拿掉撕裂文件与两个 Run 共用临时文件，但它拿不掉整份文件的丢失更新、共享的日志和下载途中的 Mirror gap——这些是「两个 Run、一个目录」的症状。ADR 0009 曾有「One Run at a time」，随它所在的、接受第二个启动请求的服务一起被 ADR 0025 移除；独占锁文件在更早的同一时期因需要过期判定（「崩溃留下锁」）被否决；Console 的实例记录（端口、token、探活，探活失败按「正常启动」处理）是这一决定的前身：进程死时它随之释放。`docs/notes/web-layer-removal.md` 把这件事留成 Open，fallback 是「owner 一次只开一个」——一个希望，不是行为，脚本会照样启动第二个。
+
+**决策**：
+
+- **第二个 Run 在写任何东西之前被拒绝**（#182）：同一解析后数据目录上的第二个 `run` 退出非零，打印一段中文说明，说明里带数据目录并告诉用户等前一个 Run 结束，或关闭启动它的窗口；两个不同数据目录的 Run 仍然并排跑，`check` 不取占用。不同时做 Gallery state 合并、不改 Run 日志名、不加配置键。
+- **占用是操作系统对象，不是文件**：Windows 用命名管道（`\\.\pipe\…`），Linux 用抽象 Unix 套接字（`\0…`），名字是固定前缀加解析后数据目录的 SHA-256 摘要；绑定是独占的，第二个 bind 的 `EADDRINUSE` 变成拒绝，holder 关闭句柄或进程死亡时名字立即释放。不创建文件、不删除、没有 staleness 规则；`path.resolve` 后的路径是输入，所以同一目录的两种拼法落在一个名字上。
+- **POSIX 只做 Linux，并且不跳过测试**：抽象命名空间是与命名管道同三性质的无路径对象——不落盘、独占、随进程结束释放——因此 `ubuntu-latest` 上的 `pnpm test` 真跑同一组断言；文件系统 Unix socket 因路径在 kill 后仍在而被否决，其余 POSIX 平台由模块明确拒绝，不回落。平台特异的命名只留在 `src/infrastructure/storage/run-claim.ts` 里。
+- **占用取在组合根，配置读完之后、`ensureDataLayout` 与 `createLogger` 之前**：layout 可能创建数据根、写版本标记，logger 会创建日志目录，所以放在它们后面就会在被拒前留下写入；迁移甚至可能先动目录。`bootstrapRun` 因此变成 async；layout 或 logger 在占用之后抛错时释放占用，`main` 在 `finally` 里释放，监听 handle 同时 `unref()`，所以 Run 结束后它不会吊住 Node 进程。`check` 不进这条路径。
+- **拒绝是类型化的**：`RunClaimError` 带 code、paths 与 message，`reportFailure` 与 `DataLayoutError` 走同一支——打印 `error.message` 本身并设退出码 1，不打印 `Fatal:`。e2e 断言输出里没有 `Fatal:`。
+- **记录与被否决的**：`docs/notes/concurrent-runs.md` 按四段写问题、已定、开放与被否决，点名 ADR 0009 的一次一个、ADR 0025 移除它、锁文件旧否决、Console 实例记录这个前身，以及原子写的能与不能；README 用中文点名拒绝；architecture 的树与测试行、`CONTEXT.md` 的 `Run claim (占用)` 与 `Run`、`CONTEXT-MAP.md` 的路径表、runbook 的 Run 步骤、`web-layer-removal.md` 的这条 Open 一起更新；HISTORY 的否决表补新行。被否决的：合并 Gallery state（只补四个症状里的两个，保不住共享日志与 `runId`）、改 Run 日志名（同秒碰撞在拒绝之后不再发生，名字是两个读者与 verdict 的契约）、独占锁文件（要过期判定，崩溃留下锁）、文件系统 Unix socket、程序级单实例占用（两个数据目录要能并排）、排队第二个 Run 或依靠 owner 一次只开一个、删除过期锁。不加 ADR、不加 report 键、不加缺陷类。
+
+**验证**：
+
+- 先红后绿（TDD）；两个新测试文件先对着旧代码跑：
+  - `tests/src/infrastructure/storage/run-claim.test.ts:17:1` 在实现前报 `Error: Cannot find module '../../../../src/infrastructure/storage/run-claim.js'`——模块还不存在，4 条用例 0 条跑起来。
+  - e2e 在实现前：stub 只扣住第一个 Gallery 清单响应，等它到达后在同一数据根再启动第二个 `run`；旧代码的第二个 Run 完整跑完并退出 0（输出里有它自己的 `run_report`），测试在 `tests/src/interfaces/cli/wallpaper-command-end-to-end.test.ts:678:13` 抛出 `Error: the second wallpaper command exited 0, not 1`——拒绝没有发生。同文件另外 3 条新用例（被杀 holder 释放、两个数据根并排、Run 进行中 `check`）对旧代码是绿的，它们是护栏。
+  - 实现后：同一组 15 条（模块 5 + e2e 10）全绿；拒绝用例断言第二个 Run 退出 1、打印 `数据目录正被另一个 Run 占用` 与数据目录路径、无 `Fatal:`、日志目录只有第一个 Run 的日志且其字节不变、stub 没有收到新请求；第一个 Run 释放后第三个启动退出 0。模块用例断言第二次 claim 是带 code/paths/message 的 `RunClaimError`、释放后可再 claim、两个数据目录互不干扰、claim 不创建任何文件、同一目录的两种拼法是同一个占用。
+- 四件套：`pnpm fmt:check` 通过（68 files）、`pnpm lint` 0 warning 0 error（60 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 253 tests** 全绿（基线 27 files / 244 tests，新增 1 file / 9 tests）。
+- 合并 #178（`feat/download-bounds-and-single-run`）后四件套再次全绿：`pnpm fmt:check` 68 files、`pnpm lint` 60 files / 185 rules 0 warning 0 error、`pnpm typecheck` 0、`pnpm test` **28 files / 259 tests**（含 #178 的 6 条）；HISTORY 的冲突保留两条条目与两批否决行。
+- 跨平台：本机 Windows 上四件套全绿；`win32` 分支走命名管道，`linux` 分支走抽象套接字，测试不 skip，`ubuntu-latest` 的 `pnpm test` 跑同一组断言。本机探针实测：第二个 bind 失败为 `EADDRINUSE`，关闭句柄后立即再 bind 成功。
+- 没有做的：没有真跑一次 2 GB 的完整 Run（改动在启动路径）；没有改 Gallery state 的写入、Run 日志名、report 形状或下载管线；没有删除任何东西，没有 staleness 规则。
+
+**教训**：
+
+- **拒绝要排在第一个写之前。** `ensureDataLayout` 会创建数据根并写版本标记，`createLogger` 会创建日志目录；占用若放在它们之后，第二个 Run 会在被拒前留下写入，旧数据迁移甚至可能先动目录。先占用再 layout/logger，拒绝才真的是「什么都没写」；启动失败也必须释放，否则占用会陪着这个进程一直挡着下一次。
+- **旧否决要按它当时保护的对象重读。** ADR 0009 的一次一个保护的是会被清掉、会删除的持久浏览器会话，随会话与服务一起退场；现在要保护的是一个目录里的整份状态文件与一份日志，失败模式换了，所以重新提出不是把旧规则原样搬回来。锁文件的否决仍然成立，但对象换了：文件会留在崩溃后的磁盘上，OS 对象随进程释放。
+- **操作系统持有的对象让 stale 问题没有地方写。** 不在磁盘上创建东西，就不需要「多旧算旧」、不需要清理、不需要新的「程序删文件」例外；崩溃或被杀后下一次启动自然可跑。Windows 的探针与两条释放用例（关闭与被杀）把这句话变成事实。
+- **平台差异收进一个模块，CI 才会真证。** 命名管道在 Windows 证明；Linux 抽象套接字同样无路径、独占、随进程释放，所以 ubuntu CI 跑的是同一组断言；文件系统 socket 的路径会留下，不能作回落。POSIX 其余平台明确拒绝，而不是静默换个机制。
+- **「在途」的测试需要一个只扣第一下的桩。** stub 只扣第一个清单响应，旧代码下第二个 Run 才会走完并退 0，红灯是清晰的 `exited 0, not 1`；若扣住所有清单响应，旧代码的第二个 Run 会卡到超时，红灯变成超时而不是行为差异。释放与杀 holder 的用例还要在 `afterEach` 里清理子进程与 holds，否则失败用例会留下进程或让临时目录被占用。
+- **实时语句与历史同时改。** bootstrap 的顺序注释、architecture 的树与测试行、`CONTEXT.md` 的 `Run claim (占用)` 与 `Run`、`CONTEXT-MAP.md` 的路径表、runbook 的 Run 步骤、README 的拒绝说明、`web-layer-removal.md` 的 Open 都在同一次提交里；否则文档还在说「没有任何程序级拒绝」。
+
+---
+
 ## 已否决方案速查（改动前先看这里）
 
 | 方案 | 否决原因 | 出处 |
@@ -1125,6 +1160,12 @@
 | 为失败类新增 defect 类或报告顶层键 | 失败条目已经装得下 class，旧日志必须继续可读；failureGroups 只多一种 class 组形状，报告形状不改 | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 读取器要求 class 必填 | 会让每一份 #178 之前的日志不可读；历史的可读性高于更严的 schema | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 保留独立的 403 重试机制与旧名 | #180 把重试扩到四类瞬时失败；403-only 的名字与第二个机制会描述一个比代码更窄的规则 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
+| 合并 Gallery state 的写入来容纳并发 | 只补四个症状里的两个：共享的 Run 日志与 `runId` 对不上都还在，审计链仍是两份 Run 混在一起 | 2026-12-15 / #177 / #182 / docs/notes/concurrent-runs.md |
+| 给 Run 日志名加随机后缀以避开同秒碰撞 | 第二个 Run 被拒之后同秒碰撞不再发生；名字是两个读者与 verdict 共用的契约，为一个不再发生的情况改名不值 | 2026-12-15 / #182 |
+| 用锁文件表示占用，或给锁写过期的规则 | 崩溃留下的锁需要「多旧算旧」的判断，且程序不删除；操作系统对象随进程释放，没有可过期的对象 | 2026-12-15 / #182；2026-10-21 / #82 / ADR 0020 已否决锁文件 |
+| 用文件系统 Unix-domain socket 作为 POSIX 的占用对象 | 路径在进程被杀后仍然存在，等于把锁文件换了个形状；Linux 的抽象套接字没有路径 | 2026-12-15 / #182 |
+| 程序级单实例占用（所有数据目录共用一把） | 两个数据目录必须能并排跑；占用的范围是解析后的数据目录 | 2026-12-15 / #182 |
+| 排队第二个 Run，或依靠 owner 一次只开一个 | 没有接受请求的服务可以排队；等待的启动没有回答，「一次一个」是希望不是行为，脚本会照样启动第二个 | 2026-12-15 / #177 / #182；ADR 0009 |
 
 ## 验证规范（所有迭代通用）
 

@@ -21,7 +21,9 @@ export async function check(): Promise<void> {
   try {
     // The composition root reads the configuration once and brings a pre-#80
     // checkout's data into the data directory before this command reads it. The
-    // verdict is stdout's contract, so migration notes go to stderr.
+    // verdict is stdout's contract, so migration notes go to stderr. A check
+    // takes no Run claim: it writes nothing and keeps working while a Run is in
+    // flight.
     const bootstrap = bootstrapCheck()
     printMigrations(bootstrap.migrated, line => console.error(line))
 
