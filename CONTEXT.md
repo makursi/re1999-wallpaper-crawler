@@ -122,10 +122,11 @@ asset's file name. A file already there is skipped only when it is complete; a
 it repaired (#172). Every attempt is bounded by a deadline derived from the
 response's declared length — a rate floor, a floor and a ceiling for the budget,
 and a flat cap when no length is declared — and an abort is a `failed` outcome
-of class `timeout` (#179). The bytes are checked before they are written: a body
-whose head is not JPEG, PNG, GIF or WebP, or whose tail is cut short, is a
-`failed` outcome of class `not-an-image`, and the atomic write is never called
-(#181).
+of class `timeout` (#179). A transient failure gets one more attempt
+(Transient retry, #180).
+The bytes are checked before they are written: a body whose head is not JPEG,
+PNG, GIF or WebP, or whose tail is cut short, is a `failed` outcome of class
+`not-an-image`, and the atomic write is never called (#181).
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -149,11 +150,18 @@ them to the atomic write (#170–#171). A 0-byte file is therefore not skipped; 
 is downloaded again (#172).
 _Avoid_: dedup, existing-file check
 
-**403 retry**:
-The second download attempt after a 403, sent with full browser headers
-(Accept, Sec-Fetch-*) because the CDN rejects minimal requests. It is header
-policy, not auth: no session cookie is sent (ADR 0018).
-_Avoid_: header escalation
+**Transient retry**:
+The one more attempt a download makes after a transient failure: a 403, any 5xx,
+a rejected request and a timeout. It is immediate, a download gets at most two
+attempts, and a failure of the second attempt is final. The 403 is the case that
+escalates the headers — its retry sends the full browser headers (Accept,
+Sec-Fetch-*) because the CDN rejects minimal requests; every other transient
+class resends the first attempt's headers. It is header policy, not auth: no
+session cookie is sent (ADR 0018). A 404, a 410, any other 4xx, a body that is
+not an image and a failed write are not retried — the next Run is their retry. A
+failed outcome after the retry carries `retried: true`, which the report counts
+as a persistent failure (#180).
+_Avoid_: 403 retry, header escalation (it is one branch of the retry rule)
 
 ### Diagnostics
 
@@ -197,8 +205,8 @@ _Avoid_: stuck Run, zombie Run, dead Run, hung Run
 **Run 稳定性 (Run stability)**:
 The degree to which a single Run completes both pipelines and produces a
 trustworthy outcome, measured by: whether the Gallery list answered, download
-success rate, 403 retry rescue rate, and absence of anomaly signals. Cross-run
-consistency is tracked for the Gallery total; the list-driven Run repeats
+success rate, transient retry rescue rate, and absence of anomaly signals.
+Cross-run consistency is tracked for the Gallery total; the list-driven Run repeats
 exactly what the list holds, so entry counts are expected to match across Runs.
 _Avoid_: reliability, health
 
@@ -296,7 +304,11 @@ list carries the whole inventory, so a Run's URL set is complete by construction
    failure that leaves no file; no session cookie is sent. A body that is not a
    complete image is a `not-an-image` failure, refused before the atomic write
    (#181).
-2. On 403, retry once with full browser headers (403 retry).
+2. A transient failure — a 403, a 5xx, a network error or a timeout — gets one
+   more attempt immediately (Transient retry), at most two attempts per
+   download; only the 403 escalates to the full browser headers. A permanent
+   failure (a 404, a 410, any other 4xx, a body that is not an image, a failed
+   write) fails once, and the next Run is its retry.
 3. Summarize ok / skipped / failed + total size on disk, then refresh the
    Gallery state from the same list: compare it with the Mirror and record the
    ids for the next Run.

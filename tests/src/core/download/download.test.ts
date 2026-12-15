@@ -2,11 +2,15 @@
 //
 // Download used to reuse the Browser session's cookies. The Gallery list and the
 // CDN both answer anonymously (ADR 0006), so the cookie path is gone and what
-// remains is the contract these tests pin: UA + Referer, one 403 retry with full
-// browser headers, and the outcome shape `classifyOutcomes` reads. The input is
-// an `ImageAsset` (#158): Download hands the bytes to the atomic write under the
-// asset's own `filename`, so the Gallery id never decides a path and the Mirror
-// skip never keys on it.
+// remains is the contract these tests pin: UA + Referer, one transient retry
+// (#180) and the outcome shape `classifyOutcomes` reads. The retry is one rule
+// with a per-class header policy: a 403, a 5xx, a rejected request and a timeout
+// each get one more attempt immediately — at most two attempts per download —
+// and only the 403 escalates to the full browser headers. A 404, a 410, a body
+// that is not an image and a failed write are not retried: the next Run is their
+// retry. The input is an `ImageAsset` (#158): Download hands the bytes to the
+// atomic write under the asset's own `filename`, so the Gallery id never decides
+// a path and the Mirror skip never keys on it.
 //
 // Everything is injected — a fake fetch, the real atomic write and a temporary
 // directory — so no test reaches the network or the repository's Mirror. The
@@ -275,16 +279,51 @@ describe('downloadFile', () => {
     expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
   })
 
-  it('does not retry a non-403 failure, and leaves no file behind', async () => {
-    const dest = path.join(scratch(), 'a.jpg')
-    const { fetchImpl, calls } = scripted(404)
+  it('retries a 5xx once and resends the first attempt’s headers', async () => {
+    await underFakeClock(async () => {
+      const dest = path.join(scratch(), 'a.jpg')
+      const { fetchImpl, calls } = scripted(503, 200)
 
-    await expect(
-      downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl)),
-    ).rejects.toThrow(/HTTP 404/)
-    expect(calls).toHaveLength(1)
-    expect(fs.existsSync(dest)).toBe(false)
+      const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
+
+      expect(result).toEqual({ status: 200, retried: true })
+      expect(calls).toHaveLength(2)
+      // Only the 403 branch escalates the headers; every other transient class
+      // resends the headers the first attempt sent.
+      expect(calls[1].headers).toEqual(calls[0].headers)
+      expect(fs.readFileSync(dest)).toEqual(JPEG_BODY)
+      // No delay between the attempts: the download finished without the fake
+      // clock being advanced, and left no timer behind.
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
+
+  it.each([500, 502, 503, 504])(
+    'treats a %i as transient and gives it one more attempt',
+    async status => {
+      const dest = path.join(scratch(), 'a.jpg')
+      const { fetchImpl, calls } = scripted(status, 200)
+
+      const result = await downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl))
+
+      expect(result).toEqual({ status: 200, retried: true })
+      expect(calls).toHaveLength(2)
+    },
+  )
+
+  it.each([404, 410])(
+    'does not retry a permanent status %i, and leaves no file behind',
+    async status => {
+      const dest = path.join(scratch(), 'a.jpg')
+      const { fetchImpl, calls } = scripted(status)
+
+      await expect(
+        downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl)),
+      ).rejects.toThrow(`HTTP ${status}`)
+      expect(calls).toHaveLength(1)
+      expect(fs.existsSync(dest)).toBe(false)
+    },
+  )
 })
 
 describe('the download deadline (#179)', () => {
@@ -327,7 +366,8 @@ describe('the download deadline (#179)', () => {
       const dir = scratch()
       const signals: AbortSignal[] = []
       // The response never arrives: there is no declared length yet, so the
-      // header phase's flat five-minute cap is the deadline.
+      // header phase's flat five-minute cap is the deadline. The timeout is
+      // transient, so the attempt is retried once with its own budget.
       const fetchImpl: DownloadFetch = (_url, request) =>
         new Promise((_resolve, reject) => {
           signals.push(request.signal)
@@ -336,18 +376,21 @@ describe('the download deadline (#179)', () => {
 
       const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
       await vi.advanceTimersByTimeAsync(5 * 60_000)
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
       const outcome = await download
 
       expect(outcome).toMatchObject({
         kind: 'failed',
         filename: '1012.jpg',
         class: 'timeout',
-        // The fake clock advanced by the budget, so the duration is the time
-        // the deadline took, not a real-millisecond zero.
-        durationMs: 5 * 60_000,
+        // Two attempts, each with its own budget: the worst case for one
+        // download is two budgets when the failure is a timeout.
+        durationMs: 10 * 60_000,
+        retried: true,
       })
       expect(outcome).toHaveProperty('status', undefined)
-      expect(signals[0].aborted).toBe(true)
+      expect(signals).toHaveLength(2)
+      expect(signals.every(signal => signal.aborted)).toBe(true)
       // A timeout is not a failed write: no file takes the Wallpaper's name.
       expect(fs.readdirSync(dir)).toEqual([])
       expect(vi.getTimerCount()).toBe(0)
@@ -384,20 +427,75 @@ describe('the download deadline (#179)', () => {
       // derived from `Content-Length`.
       await vi.advanceTimersByTimeAsync(0)
       expect(signals[0].aborted).toBe(false)
+      // The body budget runs out (the timeout is transient), and the one retry
+      // re-arms the same body budget for its own attempt.
+      await vi.advanceTimersByTimeAsync(bodyBudget)
       await vi.advanceTimersByTimeAsync(bodyBudget)
       const outcome = await download
 
+      expect(signals).toHaveLength(2)
+      expect(signals.every(signal => signal.aborted)).toBe(true)
       expect(outcome).toMatchObject({
         kind: 'failed',
         filename: '1012.jpg',
         class: 'timeout',
-        durationMs: bodyBudget,
+        durationMs: 2 * bodyBudget,
+        retried: true,
       })
-      // The request's own signal is the one that aborted: the header phase and
-      // the body phase share one controller.
-      expect(signals[0].aborted).toBe(true)
       expect(fs.readdirSync(dir)).toEqual([])
     })
+  })
+})
+
+describe('the transient retry (#180)', () => {
+  it('retries a timeout once and the second attempt can rescue it', async () => {
+    await underFakeClock(async () => {
+      const dir = scratch()
+      const signals: AbortSignal[] = []
+      let calls = 0
+      const fetchImpl: DownloadFetch = (_url, request) => {
+        calls++
+        signals.push(request.signal)
+        if (calls === 1) {
+          return new Promise((_resolve, reject) => {
+            request.signal.addEventListener('abort', () => reject(request.signal.reason))
+          })
+        }
+        return Promise.resolve(new Response(JPEG_BODY, { status: 200 }))
+      }
+
+      const download = downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      const outcome = await download
+
+      expect(calls).toBe(2)
+      expect(outcome).toMatchObject({
+        kind: 'ok',
+        filename: '1012.jpg',
+        status: 200,
+        retried: true,
+        durationMs: 5 * 60_000,
+      })
+      // The first attempt's deadline aborted its own request; the retry ran on
+      // a fresh controller whose deadline never ran out.
+      expect(signals[0].aborted).toBe(true)
+      expect(signals[1].aborted).toBe(false)
+      expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
+  it('stops after the one retry: a 403 on the second attempt is not tried again', async () => {
+    const dest = path.join(scratch(), 'a.jpg')
+    const { fetchImpl, calls } = scripted(403, 403)
+
+    await expect(
+      downloadFile(`${CDN}/20260907/1012.jpg`, dest, mechanisms(fetchImpl)),
+    ).rejects.toThrow('HTTP 403')
+    expect(calls).toHaveLength(2)
+    // The retry was the one with the escalated headers; a third attempt never
+    // happened.
+    expect(calls[1].headers).toMatchObject({ 'Sec-Fetch-Site': 'cross-site' })
   })
 })
 
@@ -495,6 +593,25 @@ describe('downloadOne', () => {
     expect(fs.readdirSync(dir)).toEqual([])
   })
 
+  it('reports a 5xx that failed both attempts as http with retried', async () => {
+    const dir = scratch()
+    const { fetchImpl, calls } = scripted(503, 502)
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(calls).toHaveLength(2)
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'http',
+      status: 502,
+      retried: true,
+    })
+    // The persisted class, not just the 403 one, feeds the report's
+    // `persistentFailures`.
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   it('classifies an HTTP status failure as http', async () => {
     const dir = scratch()
     const { fetchImpl } = scripted(404)
@@ -509,7 +626,31 @@ describe('downloadOne', () => {
     })
   })
 
-  it('classifies a rejected request as network, with no status and no retry', async () => {
+  it('retries a rejected request once and reports the rescue', async () => {
+    await underFakeClock(async () => {
+      const dir = scratch()
+      let calls = 0
+      const fetchImpl: DownloadFetch = async () => {
+        if (calls++ === 0) throw new TypeError('fetch failed')
+        return new Response(JPEG_BODY, { status: 200 })
+      }
+
+      const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+      expect(calls).toBe(2)
+      expect(outcome).toMatchObject({
+        kind: 'ok',
+        filename: '1012.jpg',
+        status: 200,
+        retried: true,
+        // The retry is immediate: no delay was waited out on the fake clock.
+        durationMs: 0,
+      })
+      expect(fs.readFileSync(path.join(dir, '1012.jpg'))).toEqual(JPEG_BODY)
+    })
+  })
+
+  it('reports a rejected request that failed both attempts as network with retried', async () => {
     const dir = scratch()
     let calls = 0
     const fetchImpl: DownloadFetch = async () => {
@@ -519,13 +660,14 @@ describe('downloadOne', () => {
 
     const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
 
+    expect(calls).toBe(2)
     expect(outcome).toMatchObject({
       kind: 'failed',
       filename: '1012.jpg',
       class: 'network',
+      retried: true,
     })
     expect(outcome).toHaveProperty('status', undefined)
-    expect(calls).toBe(1)
     expect(fs.readdirSync(dir)).toEqual([])
   })
 
@@ -846,12 +988,18 @@ describe('downloadBatch', () => {
         writeFile: writeFileAtomically,
       })
       await vi.advanceTimersByTimeAsync(5 * 60_000)
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
       const results = await outcomes
 
       // The batch no longer waits on the stalled response for ever: it reaches
       // its outcomes, so the Run reaches its report.
       expect(results.map(outcome => outcome.kind)).toEqual(['failed', 'ok'])
-      expect(results[0]).toMatchObject({ kind: 'failed', filename: '1012.jpg', class: 'timeout' })
+      expect(results[0]).toMatchObject({
+        kind: 'failed',
+        filename: '1012.jpg',
+        class: 'timeout',
+        retried: true,
+      })
       // The healthy download is in the Mirror; the stalled one left no name.
       expect(fs.readdirSync(dir)).toEqual(['1011.jpg'])
     })

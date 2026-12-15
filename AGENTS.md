@@ -146,12 +146,17 @@ The Standards axis of a review reads `CODING_STANDARDS.md`, its one source. It p
 
 ## Gotchas
 
-### 403 CDN retry
+### Transient retry
 
-Download first attempt sends the UA and a Referer (the site origin). If 403,
-retries once with the full browser headers (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
-`Sec-Fetch-Site`, `Accept`, `Accept-Language`). No session cookie is sent — the
-CDN answers anonymously, so the retry is the CDN's header policy, not auth.
+A download gets one more attempt after a transient failure: a 403, a 5xx, a
+rejected request or a timeout. It is immediate, so at most two attempts run per
+download, and the second attempt's failure is final. Every attempt sends the UA
+and a Referer (the site origin); only the 403 retry escalates to the full
+browser headers (`Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`, `Accept`,
+`Accept-Language`), and every other class resends the first attempt's headers.
+No session cookie is sent — the CDN answers anonymously, so the escalation is
+the CDN's header policy, not auth. A 404, a 410, any other 4xx, a body that is
+not an image and a failed write are not retried: the next Run is their retry.
 
 ### The report's shape is the reader's contract, not the writer's
 

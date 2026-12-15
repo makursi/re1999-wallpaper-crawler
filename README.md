@@ -102,7 +102,7 @@ pnpm wallpaper check
 
 1. 读官方清单（`src/core/source/re1999/gallery-client.ts`）：一次请求拿到全部条目和总数。
 2. 生成待下载的地址集合（`src/core/discovery/discovery.ts`）：去重后的壁纸地址。
-3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，完整的文件跳过，0 字节的文件重新下载，403 重试一次；字节先过图片检查，不是完整图片就不落盘。
+3. 下载（`src/core/download/download.ts`）：按 `BATCH_SIZE` 并发，完整的文件跳过，0 字节的文件重新下载；瞬时失败（403、5xx、网络错误、超时）立即重试一次，其中 403 会升级为完整浏览器头；字节先过图片检查，不是完整图片就不落盘。
 4. 出结论（`src/core/report/report.ts`、`src/core/report/run-log.ts`）：把结论写进这次运行的日志，`pnpm wallpaper check` 从同一份日志读回来。
 
 这四步由 `src/application/services/run.service.ts` 串起来，命令入口在 `src/interfaces/cli/`。

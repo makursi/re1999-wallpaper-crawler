@@ -117,17 +117,21 @@ Judge the report block by block:
   an old log means the list was not read, which also sets
   `gallerySourceUnavailable` and `emptyResult`.
 - **Download**: `download.successRate` = ok / (ok+failed),
-  `download.rescueRate` = 403s rescued by retry, `download.failed`,
-  `download.statusHistogram`, `download.failureGroups`. Each entry in
-  `download.failures` carries its `class`; `failureGroups` groups by `status`
-  when the failure had one and by `class` when it did not, so a rejected
-  request — `class: "network"`, no status — is countable there (#178). An entry
-  that was an empty file before this Run appears as `ok`, not `skipped`, and
-  the Run log carries one untracked warning naming the files it repaired
-  (#172). A `class: "timeout"` failure is one the download's deadline aborted:
-  the response stalled, or trickled past the budget derived from its declared
-  length (#179). It is not a session or header problem, and it leaves no file
-  under the Wallpaper's name.
+  `download.rescueRate` = `retryRescued / retryTotal`: the share of retried
+  downloads the second attempt rescued, whichever transient class failed.
+  `download.failed`, `download.statusHistogram`, `download.failureGroups`.
+  Each entry in `download.failures` carries its `class`; `failureGroups` groups
+  by `status` when the failure had one and by `class` when it did not, so a
+  rejected request — `class: "network"`, no status — is countable there (#178).
+  An entry whose `retried` is true is one the Transient retry was tried on and
+  still failed — a 403, a 5xx, a rejected request or a timeout. A 404, a 410,
+  any other 4xx, a failed write and a body that is not an image are never
+  retried, so their `retried` is false. An entry that was an empty file before
+  this Run appears as `ok`, not `skipped`, and the Run log carries one untracked
+  warning naming the files it repaired (#172). A `class: "timeout"` failure is
+  one the download's deadline aborted: the response stalled, or trickled past
+  the budget derived from its declared length (#179). It is not a session or
+  header problem, and it leaves no file under the Wallpaper's name.
   A `class: "not-an-image"` failure is one the write-time check refused: the
   body's head named none of JPEG, PNG, GIF or WebP, or its tail was cut short
   (#181). It leaves no file under the Wallpaper's name either, so the next Run
@@ -167,14 +171,17 @@ Judge the report block by block:
   log written before #161 carries. Reading them: `nonConverged` / `emptyResult`
   now mean the gallery list did not answer — read whether
   `gallerySourceUnavailable` is set, then check the endpoint by hand.
-  `persistentFailures` / `emptyFiles` are Download-side, and a
-  `download.statusHistogram` full of 403s points at the CDN's header policy (the
-  403 retry), not at a session: no Cookie header is sent any more. A
-  `failureGroups` group carrying `class: "timeout"` points at responses that
-  stalled rather than at the request, and the next Run is the retry.
-  A `class: "not-an-image"` group points at what the CDN sent rather than at
-  the request; if it refuses real Wallpapers, the check's windows are the
-  suspect, not the file.
+  `persistentFailures` / `emptyFiles` are Download-side. `persistentFailures`
+  counts the failures whose `retried` is true — a second attempt was made and
+  still failed — whatever the class; a `download.statusHistogram` full of 403s
+  points at the CDN's header policy (the 403 branch of Transient retry), not at
+  a session: no Cookie header is sent any more. A `failureGroups` group carrying
+  `class: "timeout"` points at responses that stalled rather than at the
+  request; that class is retried once too, so a timeout group means both
+  attempts ran out. A `class: "not-an-image"` group points at what the CDN sent
+  rather than at the request; if it refuses real Wallpapers, the check's windows
+  are the suspect, not the file. The next Run is the retry for anything that
+  failed.
   `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
   unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
   checked is not the same as checked-and-clean**.
@@ -216,7 +223,8 @@ Reading traps — the numbers that get misread:
   `combinedCount` alone says nothing, and by construction it now equals the
   list. Aggregation beyond that is not yet automated.
 
-Optimization leads to look for: low `rescueRate` ⇒ retry/header policy;
+Optimization leads to look for: low `rescueRate` ⇒ the transient retry or the
+403 header policy;
 `failureGroups` dominated by one status or class ⇒ that status's or class's
 handling (a `timeout` group ⇒ the CDN is stalling the response, not rejecting
 the request; a `not-an-image` group ⇒ fetch one of the URLs by hand first — the
@@ -242,7 +250,7 @@ second copy either: they are above, in **Verify**.
   rejected, and the open questions. Read it before trusting a defect as new.
 - **CONTEXT.md** — domain vocabulary: Wallpaper, Wallpaper URL set, Site asset,
   Gallery list, Gallery total, Gallery state, Mirror, Mirror gap, Discovery
-  coverage, Content-hash skip, 403 retry, Run log, Run report, Run defect.
+  coverage, Content-hash skip, Transient retry, Run log, Run report, Run defect.
 - **docs/adr/** — decision history: 0001 network-first capture (retired by
   0018), 0002 run report in JSONL, 0003 ESM with tsx, 0004 Site asset filter,
   0005 persisted gallery total (superseded), 0006 the gallery list is the

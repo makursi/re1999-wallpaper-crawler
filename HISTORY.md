@@ -1072,41 +1072,80 @@
 
 ---
 
+### 2026-12-15 — 瞬时失败各得一次重试：一条规则，403 只是升级头部的那一支（spec #176 / 票 #180）
+
+**触因**：只有 403 会被重试，而一个被重置的连接、一个 503、一个再也没读完的下载都直接把这个文件判给整轮 Run——文件没丢（什么都没写），但报告说失败，owner 唯一的重试是再跑一轮。spec #176 把下载的三条承诺加上第四问「报告说不说得出哪种失败」拆成 #178–#181：#178 给了失败类别，#179 给每次尝试一个由声明长度导出的截止，本票把唯一那次重试扩到四类瞬时失败，并把 403 的头部升级降成这条规则里的一个分支，而不是第二个机制。
+
+**决策**：
+
+- **一条规则，四类瞬时失败**（#180）：403、5xx（500/502/503/504，按「任何 5xx」）、被拒绝的请求与超时各得一次立即重试，每个下载最多两次尝试，第二遍失败即终局；404、410、其他 4xx、不是图片的 body 与失败的写不重试——下一次 Run 就是它们的重试。无退避：重试的价值是「这次连接住了」，不是「服务器等会儿会好」，一千个文件的 Run 付不起 sleep。
+- **403 的头部升级是一个 `escalateHeaders` 分支**。`headersFor(site, escalate)` 是唯一的头部策略；`retryDecisionFor` 是唯一的判据，403 是唯一返回 `escalateHeaders: true` 的类别，其他类别重发第一遍的头。旧代码里「403 且未重试就递归」的那条路径删除；两个机制并存会让下一次扩展重试漏掉其中一个。
+- **判据按尝试的阶段，而不是按错误类别**。一次尝试被标成 `request` 与 `commit` 两个阶段：读完 body 之后写文件（以及 #181 将加的图片检查）都落在 `commit`，那里的任何失败都不重试。于是「未知错误 = 网络错误 = 可重试」的兜底再也不会把新类别（如 `not-an-image`）误重试，#181 落地时不必再教规则认识它。
+- **`retried` 的含义不变，但不再由 403 反推**。`downloadFile` 仍返回 `{ status, retried }`；失败结果由带 `retried` 的终局错误携带，`downloadOne` 解包后 `retried: failure.retried || undefined`——重试过的 5xx、超时与被拒绝的请求都带 `retried: true`，报告的 `persistentFailures` 因此不再只数 403。成功结果在重试后同样 `retried: true`；outcome 形状与 `classifyOutcomes` 读到的键不变。
+- **每次尝试有自己的 controller 与截止**。`attemptDownload` 内建 controller/timer，重试调用它两次，所以每遍都从自己的头预算开始，再按声明长度换体预算；一个下载在超时下的最坏成本是两次预算（平顶各 5 分钟时 10 分钟，声明长度时是 2 × 60 s..600 s）。
+- **记录**：`CONTEXT.md` 的 `403 retry` 改名 `Transient retry`，`Run 稳定性`、`Download` 词条与下载管线第 2 步同步；runbook 的 `rescueRate`、失败条目的 `retried`、`persistentFailures`、defect 读法与优化线索改按新名与更宽类别；`README.md` 结构第 3 步、`AGENTS.md` 的 gotcha、架构树的 download 行、`run.service.ts` 与 `http.ts` 的模块头、`docs/notes/bounded-downloads.md` 的最坏情况与改名段一起改。不加 ADR，不加配置键，不加报告键，不改读取器。
+- **被否决的**：保留独立的 403 重试机制与旧名；重试之间退避或把重试预算做得大于一次；按 `status === 403` 在 `downloadOne` 反推「重试过」；重试 404/410、非图片或失败的写；为截止、速率或重试次数加配置键。理由见设计笔记与文末速查表（本轮给「按 status 反推」补一行）。
+
+**验证**：
+
+- 先红后绿（TDD）：只加/改测试、未改实现时跑 `tests/src/core/download/download.test.ts`，**12 failed | 20 passed**（32 条）。红的失败行：
+  - `downloadFile > retries a 5xx once and resends the first attempt’s headers`（`Error: HTTP 503` 抛自 `src/core/download/download.ts:281`——旧代码不重试）；`treats a 500/502/503/504 as transient and gives it one more attempt` 同因（四条）。
+  - `the transient retry (#180) > retries a timeout once and the second attempt can rescue it`（`:398`，`AssertionError: expected 1 to be 2`——旧代码只请求一次）。
+  - `downloadOne > retries a rejected request once and reports the rescue`（`:567`，`expected 1 to be 2`）；`reports a rejected request that failed both attempts as network with retried`（`:590`，`expected 1 to be 2`）；`reports a 5xx that failed both attempts as http with retried`（`:529`，`expected [ { …(2) } ] to have a length of 2 but got 1`）。
+  - `the download deadline (#179) > fails a request that never answers with class timeout and leaves no file`（`:309`，`- "durationMs": 600000` / `+ 300000`、`- "retried": true` / `+ "retried": undefined`）；`re-arms the body budget from the length the response declares`（`:363`，`expected [ AbortSignal { aborted: true } ] to have a length of 2 but got 1`）；`downloadBatch > finishes a batch in which one download never answers`（`:706`，`- "retried": true` / `+ undefined`）。
+  - 改动前就是绿的护栏（没有为它们伪造红）：第二遍 403 不再重试（既有用例 2 次调用）、404/410 各一次调用、失败的写只调用一次写函数。
+- 实现后同一文件 **32/32 绿**，71 ms；接线全部用 `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })` + `advanceTimersByTimeAsync`，没有一条测试等真实计时器；fake `Date` 让「两次预算」成为 `durationMs: 600000`（两遍平顶各 300 s）与 `2 * 81_920` 的断言。
+- 四件套：`pnpm fmt:check` 通过（68 files）、`pnpm lint` 0 warning 0 error（60 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 278 tests**（基线 28 / 268，新增 10 条）。
+- 既有断言未被削弱：只改了几条被行为变化推翻的期望——`classifies a rejected request … with no retry`（旧规则 1 次调用，新规则必须 2 次）与 #179 的三条截止用例（每遍各有预算，时长翻倍、`retried: true`）；`data-cycle-survival.test.ts` 的假响应与 403 重试、跳过、修复告警、class 分类的断言原样通过。
+- 没有做的：没有真跑一次 2 GB 级 Run；#181 的图像检查未在本分支实现（本票只保证 commit 阶段的失败不会被重试）。
+
+**教训**：
+
+- **重试要按「阶段」判定，不是按「错误类」判定。** 「未知错误 = 网络错误 = 可重试」的兜底在下一次新增错误类时就是误重试的入口；把读完 body 之后标成 `commit`，规则从此不必认识每一个新类。
+- **`retried` 的决定权属于重试规则的拥有者。** 用 `status === 403` 反推「重试过」是旧规则的窄读法；重试扩到四类后，被拒绝的请求、5xx 与超时都没有 403 状态，`persistentFailures` 会静默少算三类。
+- **每次尝试必须有自己的截止与 controller。** 共用一个会让第二遍继承第一遍已花掉的预算，最坏情况就不再是两次预算。
+- **头部升级要降成规则的一个分支。** 两个重试机制并存时，下一次扩展会漏掉一个；一个布尔让「哪一类升级头部」只有一个答案。
+- **先绿的护栏也要留下。** 第二遍 403、404/410 与失败写的用例在改动前就绿，它们证明规则没有扩过头。
+- **最坏情况的代价要写出来。** 停顿的成本从「一次预算」变成「两次预算」，报告里的 `timeout` 组从此可能代表两次尝试都失败。
+
+---
+
 ### 2026-12-15 — 下载只在它是图片时才落盘：头表命名格式，尾规则证明没被截断（spec #176 / 票 #181）
 
-**触因**：一个 200 从来不是「这是图片」的承诺。CDN 可以把错误页或拦截页用 200 返回，Download 把这些字节原样写到壁纸的最终名下；从下一次 Run 起，Content-hash skip 就永远跳过它，Mirror gap 把它算作存在。半截响应同理，而且更隐蔽：被截断的 JPEG 前四个字节完全合法，只查文件头的检查会放它过去——#165 的原子写保证了「最终名只在写完成时出现」，却保证不了「写下去的字节是完整的图片」。spec #176 把下载的三条承诺拆成 #178–#181：#178 让失败说出类别、#179 给了截止，本票补上第三条——提交前先看已经入内存的字节。
+**触因**：一个 200 从来不是「这是图片」的承诺。CDN 可以把错误页或拦截页用 200 返回，Download 把这些字节原样写到壁纸的最终名下；从下一次 Run 起，Content-hash skip 就永远跳过它，Mirror gap 把它算作存在。半截响应同理，而且更隐蔽：被截断的 JPEG 前四个字节完全合法，只查文件头的检查会放它过去——#165 的原子写保证了「最终名只在写完成时出现」，却保证不了「写下去的字节是完整的图片」。spec #176 把下载的三条承诺拆成 #178–#181：#178 让失败说出类别、#179 给了截止、#180 给了瞬时重试，本票补上第三条——提交前先看已经入内存的字节。
 
 **决策**：
 
 - **头表 + 尾规则，纯函数落在 `src/core/download/image-check.ts`**。头命名格式：JPEG `FF D8 FF`、PNG `89 50 4E 47`、GIF `47 49 46 38`、WebP `52 49 46 46` 且偏移 8 处是 `WEBP`——正是壁纸文件扩展名清单接受的四类。尾证明没被截断，容差窗口按「标记必须整个落在窗口内」定义：JPEG 的 `FF D9` 在最后 512 字节内，PNG 的 `IEND` 在最后 64 字节内，GIF 的 `0x3B` 尾字节在最后 64 字节内，WebP 的 RIFF 长度字段必须等于实际长度减八。一次头表比较加一次尾窗口字节搜索，没有图像库、没有第二运行时、没有解码。
-- **写时才查，查在 `downloadFile` 里**：`arrayBuffer()` 之后、注入的 `writeFile` 之前。拒绝在这里抛出 `NotAnImageError`，所以原子写从未被调用，最终名保持它原来的样子（通常是不存在），下一次 Run 重新尝试。`downloadOne` 把它翻译成 `failed` outcome，class `not-an-image`，没有 `status`（组视图因此按 class 分组）；错误消息带上具体原因，报告和手工排查都读得到。`NotAnImageError` 自带 `retried`，所以「403 重试后返回的又不是图片」仍计入重试次数与 `persistentFailures`，重试的含义不变。
+- **写时才查，且落在 #180 的 `commit` 阶段**：`arrayBuffer()` 之后、注入的 `writeFile` 之前，也在 `phase = 'commit'` 之后。拒绝抛出 `NotAnImageError`，原子写从未被调用，最终名保持原样（通常是不存在），下一次 Run 重新尝试。因为 phase 已是 commit，`retryDecisionFor` 不会把非图片再发一遍——#180 为此留出的标签在本票被验证，重试规则不必认识 `not-an-image` 这个新类。`downloadOne` 解包终局错误后记成 `failed` outcome、class `not-an-image`、没有 `status`（组视图因此按 class 分组）；`retried` 由 #180 的终局错误携带，所以「403 重试后返回的又不是图片」仍计入重试次数与 `persistentFailures`。错误消息带上具体原因，报告和手工排查都读得到。
 - **扩展名不与格式比对**：文件名是壁纸的身份，`.jpg` 里装 PNG 只是怪、不是坏；按名字拒收是等着发生的误拒。尾标记之后还有字节也接受——容差窗口的定义就是「标记仍落在窗口内」，不是「标记恰好是最后两个字节」。
 - **不检查已存在的文件**：检查只在写入内存字节时运行；presence 仍是「非空文件」，读 Mirror 时逐个读字节是这条问题的开放另一半，留给 presence（`docs/notes/bounded-downloads.md`，Open）。所以旧版本留下的非空截断文件仍算完整。
-- **测试走 Download 导出的函数与真命令**（spec #176 Testing Decisions）。单元层用注入的 fetch 与注入的 write 证明：HTML body 被拒且 write 从未调用、截断 JPEG 被拒、尾随字节被接受、四种格式的窗口边界（接受边与拒绝边各一条）、扩展名不匹配被接受、空 body 不再写成空文件、重试后的非图片保留 `retried`。命令层新增一条：stub 用 200 返回非图片，Run 仍退出 0 并写出报告，报告带 class、`failureGroups` 有 `{class: 'not-an-image', count}`、Mirror 里没有该名字；既有 e2e 的正例 stub 换成真实 1×1 JPEG/PNG，`data-cycle-survival` 的假响应换成检查接受的 JPEG 字节，否则每个正例自己就会变成拒绝用例。
+- **测试走 Download 导出的函数与真命令**（spec #176 Testing Decisions）。单元层用注入的 fetch 与注入的 write 证明：HTML body 被拒且 write 从未调用、截断 JPEG 被拒、尾随字节被接受、四种格式的窗口边界（接受边与拒绝边各一条）、扩展名不匹配被接受、空 body 不再写成空文件、403 重试后的非图片保留 `retried` 且不再重试（HTML 用例先答 HTML 再答 JPEG：若检查被误当成可重试失败，第二次会成功）。命令层新增一条：stub 用 200 返回非图片，Run 仍退出 0 并写出报告，报告带 class、`failureGroups` 有 `{class: 'not-an-image', count}`、Mirror 里没有该名字；既有 e2e 的正例 stub 换成真实 1×1 JPEG/PNG，`data-cycle-survival` 的假响应换成检查接受的 JPEG 字节，否则每个正例自己就会变成拒绝用例。
 - **被否决的**（理由都已在 `docs/notes/bounded-downloads.md`）：只查头不查尾——截断 JPEG 的头完全合法，原子写的最后一个洞就留在那里；程序内用 Python/Pillow 解码——前置只有 Node 与 pnpm，且实测 Node 头尾扫描 133 ms 对 Pillow 全量解码 2.31 s；引入任何图像库或第二运行时；比对扩展名与格式；在读 Mirror 时检查已有文件（presence 的问题，不是本票的）；为误拒放宽到「只要认出格式就收」。
 - **活散文与记录**：`download.ts` 的头与失败类别注释、架构树新增 `image-check.ts` 行并更新 download 与 e2e 两行、`CONTEXT.md` 的 `Download` / `Download outcome` / `Complete file` / 下载管线、README 的运行段与结构第 3 步、runbook 的 Download 读法 / defect 读法 / 优化线索（`not-an-image` 的处置：手工取 URL 看一眼，判断是检查错了还是文件坏了）、`bounded-downloads.md` 补实现细节、`atomic-write.md` 的 Open 收窄为「已有文件」。不加 ADR：决策树已在设计笔记里，变更窄且可逆。
 
 **验证**：
 
-- 先红后绿（TDD）：只加测试、不动实现时跑 `download.test.ts` 与端到端命令测试，**11 failed | 38 passed**。十一条红：
-  - `the image check (#181) > refuses a 200 whose body is HTML with class not-an-image and leaves the name free`（`:597`，`AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`——旧代码把 HTML 写成了 `.jpg` 并报 `ok`）。
-  - `the image check (#181) > rejects a non-image body before calling the injected write`（`:625`，`AssertionError: promise resolved "{ status: 200, retried: false }" instead of rejecting`）。
-  - `the image check (#181) > refuses a JPEG cut short before its end-of-image marker`（`:646`，同样是 `ok` 对 `failed`）。
-  - 容差表的五条拒绝边（`:724`，`expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`）：JPEG 的标记在 511 字节处、PNG 的 `IEND` 在 61 字节处、GIF 的尾字节在 64 字节处、WebP 的 RIFF 长度短一字节与长一字节。
-  - `the image check (#181) > leaves an existing 0-byte file untouched when the body is empty`（`:758`，旧代码把空 body 写回空的最终名并报 `ok`）。
-  - `the image check (#181) > keeps the retry flag when a retried 403 answers with a non-image`（`:779`，同样是 `ok` 对 `failed`）。
+- 先红后绿（TDD）：只加测试、把本票的实现从合并后的树里拿掉时跑 `download.test.ts` 与端到端命令测试，**11 failed | 48 passed**（59 条；这时 #180 的重试代码在树上）。十一条红：
+  - `the image check (#181) > refuses a 200 whose body is HTML with class not-an-image and leaves the name free`（`:739`，`AssertionError: expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`——旧代码把 HTML 写成了 `.jpg` 并报 `ok`）。
+  - `the image check (#181) > rejects a non-image body before calling the injected write`（`:767`，`AssertionError: promise resolved "{ status: 200, retried: false }" instead of rejecting`）。
+  - `the image check (#181) > refuses a JPEG cut short before its end-of-image marker`（`:788`，同样是 `ok` 对 `failed`）。
+  - 容差表的五条拒绝边（`:866`，`expected { kind: 'ok', …(6) } to match object { kind: 'failed', …(2) }`）：JPEG 的标记在 511 字节处、PNG 的 `IEND` 在 61 字节处、GIF 的尾字节在 64 字节处、WebP 的 RIFF 长度短一字节与长一字节。
+  - `the image check (#181) > leaves an existing 0-byte file untouched when the body is empty`（`:900`，旧代码把空 body 写回空的最终名并报 `ok`）。
+  - `the image check (#181) > keeps the retry flag when a retried 403 answers with a non-image`（`:921`，同样是 `ok` 对 `failed`）。
   - 端到端 `refuses a Wallpaper whose 200 body is not an image, and still writes its report`（`:570`，`AssertionError: expected { total: 2, ok: 2, skipped: +0, …(13) } to match object { total: 2, ok: 1, failed: 1, …(1) }`——两个 200 都被当成成功，非图片那个也落了盘）。
   - 六条接受边（JPEG 510 / PNG 60 / GIF 63 / WebP 等长、尾随字节、扩展名不匹配）在旧代码上本来就绿，和预期一致：它们守的是「不误拒」，不是新的失败路径，所以没有为它们伪造红。
-- 实现后同一组 **49/49 绿**（`download.test.ts` 38 + e2e 11；再加 `data-cycle-survival` 1 条，下载相关的三个文件 39/39 绿）。
-- 四件套：`pnpm fmt:check` 通过（69 files）、`pnpm lint` 0 warning 0 error（61 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 285 tests**（基线 28 / 268，新增 17 条：单元 16 + 端到端 1）。
+- 实现后同一组 **59/59 绿**（`download.test.ts` 48 + e2e 11；再加 `data-cycle-survival` 1 条）。
+- 四件套（合并 #180 后的最终树）：`pnpm fmt:check` 通过（69 files）、`pnpm lint` 0 warning 0 error（61 files / 185 rules）、`pnpm typecheck` 0、`pnpm test` **28 files / 295 tests**（合并后基线 28 / 278，新增 17 条：单元 16 + 端到端 1）。
 - **语料审计**：把实现的检查跑在真实 Mirror 的 1095 个图片文件（2,227.3 MB，不含 `.gallery-state.json`）上，**0 拒绝**——误拒风险在现有语料上没有兑现；这个数取代不了手工判断，但说明窗口不是一上来就错。
-- 既有断言未被削弱：改的只是正例的字节（`download.test.ts` 的 `scripted` / `oneStalled` / 直接构造的 `Response`、`data-cycle-survival` 的假响应、e2e 的 `WALLPAPERS` 与两处 `readFileSync` 比较改成 Buffer）；403 重试、0 字节修复、deadline、跳过、`network` / `http` / `timeout` 分类的期望全部原样通过。合并 integration 后 #182 的四条并发用例共用同一份 stub，同一组真实图片让它们继续绿。
+- 既有断言未被削弱：改的只是正例的字节（`download.test.ts` 的 `scripted` / `oneStalled` / 直接构造的 `Response`、`data-cycle-survival` 的假响应、e2e 的 `WALLPAPERS` 与两处 `readFileSync` 比较改成 Buffer），#180 的三条重试用例也把假响应的 `'bytes'` 换成 JPEG，断言原样。403 重试、0 字节修复、deadline、跳过、`network` / `http` / `timeout` 分类的期望全部原样通过；合并 integration 后 #182 的四条并发用例共用同一份 stub，同一组真实图片让它们继续绿。
 - 没有做的：没有真跑 2 GB 级 Run；没有在写入之外读已有文件；误拒只在现有语料上量过，没遇到真实的 `not-an-image` 现场。
 
 **教训**：
 
 - **头是格式，尾是完整性，两个问题。** 截断 JPEG 的前几字节完全合法，只查头等于给半截文件发通行证；原子写把「写到一半」挡在最终名之外，尾规则才挡住「传了一半」进入原子写。两件事都在同一份已入内存的 buffer 上完成，成本是一遍窗口搜索。
-- **正例里的假响应也是承诺。** 这个仓库的单元 stub 曾经返回 `'bytes'`，端到端 stub 返回 `'wallpaper-one'`——在改动之前它们都是绿的，因为代码确实什么都收。加了检查后，每个正例都必须变成真图片，否则「测试全绿」只是因为测试数据本身就是坏的。改 fixture 不是削弱断言，是把断言指向新的承诺。
+- **正例里的假响应也是承诺。** 这个仓库的单元 stub 曾经返回 `'bytes'`，端到端 stub 返回 `'wallpaper-one'`——在改动之前它们都是绿的，因为代码确实什么都收。加了检查后，每个正例都必须变成真图片，否则「测试全绿」只是因为测试数据本身就是坏的；合并进来的 #180 三条重试用例同样要换字节。改 fixture 不是削弱断言，是把断言指向新的承诺。
+- **阶段标签让新增失败类自动不被重试。** #180 把读完 body 之后标成 `commit`，本票的检查因此不必让重试规则认识 `not-an-image`；HTML 用例先答 HTML 再答 JPEG，若标签失效、检查被当成可重试失败，第二次就会成功并让测试变红。重试规则与失败类可以各自生长。
 - **容差窗口就是误拒风险，必须配一条人工处置。** 一个被误拒的合法图片会永远重试；光有窗口数字不够，报告要带 class 与 reason，runbook 要写清「手工取 URL 看一眼，判断是检查错还是文件坏」。没有这个动作，红线上没人能判定哪边该改。
 - **不引入图像库的证明是语料，不是口号。** 1095 个真文件、0 拒绝，比「四字节表加字节搜索应该够」有分量；而写时检查只读一个已经拿到的 buffer，才让这个证明成立。
 
@@ -1236,6 +1275,7 @@
 | 为失败类新增 defect 类或报告顶层键 | 失败条目已经装得下 class，旧日志必须继续可读；failureGroups 只多一种 class 组形状，报告形状不改 | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 读取器要求 class 必填 | 会让每一份 #178 之前的日志不可读；历史的可读性高于更严的 schema | 2026-12-15 / #178 / docs/notes/bounded-downloads.md |
 | 保留独立的 403 重试机制与旧名 | #180 把重试扩到四类瞬时失败；403-only 的名字与第二个机制会描述一个比代码更窄的规则 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
+| 在 `downloadOne` 里按 `status === 403` 反推「重试过」 | 重试扩到四类后，被拒绝的请求、5xx 与超时都没有 403 状态，`persistentFailures` 会静默漏算三类；`retried` 必须由重试规则的拥有者携带 | 2026-12-15 / spec #176 / #180 / docs/notes/bounded-downloads.md |
 | 合并 Gallery state 的写入来容纳并发 | 只补四个症状里的两个：共享的 Run 日志与 `runId` 对不上都还在，审计链仍是两份 Run 混在一起 | 2026-12-15 / #177 / #182 / docs/notes/concurrent-runs.md |
 | 给 Run 日志名加随机后缀以避开同秒碰撞 | 第二个 Run 被拒之后同秒碰撞不再发生；名字是两个读者与 verdict 共用的契约，为一个不再发生的情况改名不值 | 2026-12-15 / #182 |
 | 用锁文件表示占用，或给锁写过期的规则 | 崩溃留下的锁需要「多旧算旧」的判断，且程序不删除；操作系统对象随进程释放，没有可过期的对象 | 2026-12-15 / #182；2026-10-21 / #82 / ADR 0020 已否决锁文件 |
