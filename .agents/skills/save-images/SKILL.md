@@ -82,14 +82,22 @@ answers all three, and the process exit code is not the proof either way._
 Run's verdict, `pnpm wallpaper check`, passing the report's defect block through
 verbatim and separating the routine classes from the rest:
 
-- `clean` (exit 0) — no defect at all.
+- `clean` (exit 0) — no defect at all, including a Mirror whose only extras are
+  retired entries: retired art on disk is the archive working, not a gap. A log
+  written before #186 carries no `retiredOnDisk`, so with extras it cannot be
+  clean — it keeps the verdict it had (`explained`), and old clean logs stay
+  clean.
 - `explained` (exit 0) — only a `discoveryLeak` whose leaked URLs are **all**
   also in the report's `siteAssets.urls` (the subset rule; only a log written
   before #161 still carries both keys, and its leak is empty because #76 had
-  stopped producing one), or only extra files on the Mirror (`mirrorGap.extra`,
-  the routine retired-art case). They are still printed and named, so the
-  decision gets recorded; the verdict only keeps them from reading as failures.
-- `defect` (exit 1) — anything else, including a missing `run_report`, a Gallery
+  stopped producing one), or only extra files the archive cannot account for.
+  That remainder is the **unknown bucket**: `extraOnDisk` minus
+  `retiredOnDisk`. The check prints its count on the Mirror line and names
+  every unknown file under `Explained`; a log without `retiredOnDisk` names
+  all of its extras. They are still printed and named, so the decision gets
+  recorded; the verdict only keeps them from reading as failures.
+- `defect` (exit 1) — anything else, including a Wallpaper today's list names
+  and the disk lacks (`mirrorGap.missing`), a missing `run_report`, a Gallery
   state whose `runId` does not match (or an unreadable one), a claimed new file
   the check rejects, and every not-checked reading.
 
@@ -164,12 +172,30 @@ Judge the report block by block:
     there is no earlier record to compare against (`firstRun: true`), which is
     **not** the same as 0.
   - `gallery.newFiles` — which entries those are.
-  - `gallery.mirror` — the list against `data/images/`: `missingFromDisk`
-    (`count`/`files`: Wallpapers we do not have) and `extraOnDisk`
-    (`count`/`files`: files the list does not contain). Both 0 means the copy
-    matches; `null` means it could not be checked. Presence means a complete
-    file: a 0-byte file is missing, and a 0-byte file the list does not name is
-    not extra (#172).
+  - `gallery.everListed` — distinct file names the program has ever seen
+    listed: today's list plus the Gallery state's `names` history and the
+    owner's `asserted` names. `null` means the list was unavailable — not
+    checked, not zero. The ledger adds up: ever listed = listed present +
+    listed missing + retired present + retired absent; today's list = listed
+    present + listed missing; disk files = listed present + retired present +
+    unknown; extra on disk = retired present + unknown.
+  - `gallery.mirror` — today's list against `data/images/`. `missingFromDisk`
+    (`count`/`files`: Wallpapers the list names that we do not have) and
+    `extraOnDisk` (`count`/`files`: complete files today's list does not name)
+    are the Mirror gap. The same block carries the archive's retired readings,
+    not gap members: `retiredOnDisk` (`count`/`files`: files named by an
+    earlier list or asserted by the owner — official art the site has
+    delisted) and `retiredMissingFromDisk` (`count`/`files`: retired entries
+    no longer on disk). `retiredOnDisk` is a subset of `extraOnDisk`;
+    the unknown files are `extraOnDisk` minus `retiredOnDisk`, so subtract
+    rather than guess — there is deliberately no `unknown` key. `null` means it
+    could not be checked. The check command does the subtraction for you: its
+    Mirror line prints `missing`, `extra`, `retired`, `unknown` and `retired
+    missing` in that order, and its Gallery line prints `everListed`; an old
+    log's absent buckets read `not recorded`, never as zero. Presence means a
+    complete file: a 0-byte file is missing, and a 0-byte file the list does
+    not name is not extra (#172). A log written before #186 has no `everListed`
+    and no retired buckets; its old keys read as before.
 - **Site assets**: `siteAssets` left the report in #161, so a new report has no
   such key; only a log written before it carries `siteAssets.count` /
   `siteAssets.urls`, always `{0, []}` since #76 because nothing captures a URL to
@@ -198,9 +224,9 @@ Judge the report block by block:
   are the suspect, not the file. A `class: "write"` group points at the disk or
   the destination path rather than at the CDN: the bytes were fetched and
   accepted. The next Run is the retry for anything that failed.
-  `siteAssetFalsePositive` and `mirrorGap` are `null` when the gallery list was
-  unavailable, and `gallerySourceUnavailable` is the flag that says so: **not
-  checked is not the same as checked-and-clean**.
+  `siteAssetFalsePositive`, `mirrorGap` and `gallery.everListed` are `null`
+  when the gallery list was unavailable, and `gallerySourceUnavailable` is the
+  flag that says so: **not checked is not the same as checked-and-clean**.
 
 Reading traps — the numbers that get misread:
 
@@ -213,10 +239,18 @@ Reading traps — the numbers that get misread:
   nothing.
 - `mirrorGap: null` means **not checked** (the list was unavailable), not
   "clean"; `mirrorGap: { missing: 0, extra: 0 }` is the clean reading.
-  `missing` = official entries with no complete local file (a 0-byte file counts
-  as missing); `extra` = complete local files the list does not contain (retired
-  art, or junk the old filter let through). `defects.siteAssetFalsePositive:
-  null` reads the same way.
+  `missing` = entries today's list names with no complete local file (a 0-byte
+  file counts as missing); `extra` = complete local files today's list does not
+  contain. `extra` is the sum of the retired entries
+  (`gallery.mirror.retiredOnDisk`, a subset) and the unknown files; subtract
+  `retiredOnDisk` for the unknown count — and that subtraction is the verdict:
+  a Run whose extras are all retired is `clean`, while an unknown file keeps it
+  `explained`. An old log with extras but no retired bucket can never satisfy
+  that clean condition, so it keeps `explained`; do not read its old `extra`
+  count as retired art. `gallery.everListed` is `null` with the list
+  unavailable, not zero, and a log written before #186 has neither it nor the
+  retired buckets. `defects.siteAssetFalsePositive: null` reads the same way as
+  `mirrorGap: null`.
 - `combinedCount` below `gallery.officialTotal` is **not** expected any more. It
   can only be lower if the list carried duplicate URLs (the URL set is
   deduplicated) — otherwise the two counts match, and a mismatch means the list
@@ -247,15 +281,46 @@ the request; a `not-an-image` group ⇒ fetch one of the URLs by hand first — 
 check refusing a real image is a false reject, not a CDN fact; a `write` group ⇒
 the disk or the destination path, not the CDN); high
 `avgDownloadMs` ⇒ batch-size/parallelism tuning;
-`gallery.mirror.missingFromDisk` ⇒ a Wallpaper we do not have (the list carries
-the URL, so a re-download is possible); `extraOnDisk` ⇒ junk or a retired entry;
-a list failure ⇒ the endpoint's availability/`pageSize`, not the render.
+`gallery.mirror.missingFromDisk` ⇒ a listed Wallpaper we do not have (the list
+carries the URL, so a re-download is possible);
+`gallery.mirror.retiredMissingFromDisk` ⇒ an official retired entry we once
+kept is gone; `retiredOnDisk` ⇒ normal archive; the unknown remainder of
+`extraOnDisk` after subtracting `retiredOnDisk` ⇒ a file no list has ever named
+— look at it; a list failure ⇒ the endpoint's availability/`pageSize`, not the
+render.
 
 Accept the Run when no defect is reported, or record the decision for every
 defect (accept / re-run / investigate) so the log stays the audit trail.
 
 _Done when every defect is either absent or explained with a recorded
 decision._
+
+## The one-time assertion (files older than the name history)
+
+The Gallery state's `names` history begins with #186. A file the site retired
+before it has no recorded listing, so it stays in the unknown bucket until the
+owner asserts it — that is the honest reading, not a bug. If you know specific
+files on disk were official, make this one-time edit:
+
+1. **Wait for the Run to finish.** The state is written at the end of a Run; a
+   Run still in flight would overwrite your edit with its own write.
+2. **Edit `data/images/.gallery-state.json` by hand.** Append the exact file
+   names, as they appear on disk, to its `asserted` array:
+   `"asserted": ["978.竖版-2560x1440_....jpg", "979.横版-1125x2436_....jpg"]`.
+   The field is optional — a state without it reads as having none — and the
+   file must stay valid JSON. Do not derive an entry id from a file name's
+   leading number: most names do not begin with their entry's id (625 of 1001
+   measured), and ids are not what the Mirror compares. Do not use an ignore
+   list instead: `asserted` classifies, it does not hide — an asserted file is
+   still counted and still classified as retired.
+3. **Start the next Run.** It counts every asserted name in
+   `gallery.everListed`. An asserted name today's list does not name is
+   classified as retired: on disk it appears in `gallery.mirror.retiredOnDisk`
+   (still part of `extraOnDisk`), and missing from disk it appears in
+   `gallery.mirror.retiredMissingFromDisk`. An asserted name is never in the
+   unknown remainder, and the file is not moved, renamed or deleted. Every Run
+   preserves `asserted` unchanged — same names, same order, not merged into
+   `names`, sorted or pruned — so the edit is needed once.
 
 ## Reference
 
@@ -267,14 +332,15 @@ second copy either: they are above, in **Verify**.
   rejected, and the open questions. Read it before trusting a defect as new.
 - **CONTEXT.md** — domain vocabulary: Wallpaper, Wallpaper URL set, Site asset,
   Gallery list, Gallery total, Gallery state, Mirror, Mirror gap, Discovery
-  coverage, Content-hash skip, Transient retry, Run log, Run report, Run defect.
+  coverage, Retired entry, Unknown file, Ever listed, Content-hash skip,
+  Transient retry, Run log, Run report, Run defect.
 - **docs/adr/** — decision history: 0001 network-first capture (retired by
   0018), 0002 run report in JSONL, 0003 ESM with tsx, 0004 Site asset filter,
   0005 persisted gallery total (superseded), 0006 the gallery list is the
-  source, 0007 the Run log is written synchronously, 0009 a Run is its Run log,
+   source, 0007 the Run log is written synchronously, 0009 a Run is its Run log,
   0018 Discovery is the gallery list, not a browser crawl, 0025 the crawler is
   the program — no Console, no build, no release, 0026 the layered modular
-  monolith and the one `wallpaper` command.
+  monolith and the one `wallpaper` command, 0027 the Mirror is an archive.
 
 ## Invoking
 

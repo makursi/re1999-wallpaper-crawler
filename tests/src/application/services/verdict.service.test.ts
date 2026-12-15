@@ -133,6 +133,8 @@ function writeState(config: LoadedConfig, runId: string): void {
   writeGalleryState(config.galleryStateFile, {
     version: 1,
     ids: [1011, 1012],
+    names: ['1011.jpg', '1012.jpg'],
+    asserted: [],
     updatedAt: '2026-10-21T09:00:02.500Z',
     runId,
   })
@@ -183,6 +185,29 @@ describe('VerdictService', () => {
 
     expect(check.verdict.verdict).toBe('explained')
     expect(check.verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
+    // The fixture records no retired bucket, so both extra files are unknown.
+    expect(check.verdict.unknownOnDisk).toEqual(['retired-a.jpg', 'retired-b.jpg'])
+  })
+
+  it('answers clean when every extra on disk is a retired entry', () => {
+    const { config } = installation('verdict-retired-clean-')
+    const report = fixtureReport()
+    const mirror = recordField(recordField(report, 'gallery'), 'mirror')
+    mirror.extraOnDisk = { count: 1, files: ['978_retired.jpg'] }
+    mirror.retiredOnDisk = { count: 1, files: ['978_retired.jpg'] }
+    // The writer records both retired buckets; the reader accepts each on its own.
+    mirror.retiredMissingFromDisk = { count: 0, files: [] }
+    recordField(report, 'defects').mirrorGap = { missing: 0, extra: 1 }
+    writeRunLog(config, FIXTURE_RUN_ID, report)
+    writeState(config, FIXTURE_RUN_ID)
+    fs.writeFileSync(path.join(config.imagesDir, '1012.jpg'), 'wallpaper')
+    fs.writeFileSync(path.join(config.imagesDir, '978_retired.jpg'), 'wallpaper')
+
+    const check = checkNewestRun(bootstrappedOf(config))
+
+    expect(check.verdict.verdict).toBe('clean')
+    expect(check.verdict.explained).toEqual([])
+    expect(check.verdict.unknownOnDisk).toEqual([])
   })
 
   it('answers defect with no report when the log directory holds no Run', () => {

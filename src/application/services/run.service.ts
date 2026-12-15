@@ -10,7 +10,8 @@
 //      (a complete file only) and the transient retry (one more attempt for a
 //      403, a 5xx, a rejected request or a timeout).
 //   3. Report — the Gallery state refresh, the report itself and one warning
-//      per defect it found.
+//      per defect it found; the extra warning speaks only for unknown files,
+//      because retired art is clean (#187).
 //
 // A stage is a value, `{ name, run(input, context) }` (`src/core/pipeline/`), and
 // `executeRun` is the whole composition: there is no registry and no executor,
@@ -31,7 +32,11 @@ import type { DiscoveryResult } from '../../core/discovery/discovery.js'
 import { discoverFromList } from '../../core/discovery/discovery.js'
 import { downloadBatch } from '../../core/download/download.js'
 import type { GalleryStats } from '../../core/gallery/gallery-state.js'
-import { mergeGalleryStats, unavailableGalleryStats } from '../../core/gallery/gallery-state.js'
+import {
+  mergeGalleryStats,
+  unavailableGalleryStats,
+  unknownOnDiskOf,
+} from '../../core/gallery/gallery-state.js'
 import type { RunContext, Stage } from '../../core/pipeline/stage.js'
 import type { DownloadOutcome, RunMeta, RunReport } from '../../core/report/report.js'
 import { buildRunReport, classifyOutcomes } from '../../core/report/report.js'
@@ -97,8 +102,8 @@ interface DiscoveryOutput {
 /**
  * Ask the site's own gallery list. It is not a check on a capture any more — it
  * is the Run's Discovery (#76): without it there is nothing to download, and the
- * report says so (`gallerySourceUnavailable`, with the Mirror gap and the Site
- * asset check left "not checked") instead of guessing at a URL set.
+ * report says so (`gallerySourceUnavailable`, with the Mirror readings and the
+ * Site asset check left "not checked") instead of guessing at a URL set.
  */
 const discoveryStage: Stage<DiscoveryInput, DiscoveryOutput> = {
   name: 'discovery',
@@ -159,9 +164,10 @@ interface ReportInput {
  * the previous Run, and how the mirror compares to the list. A failure to
  * persist must not cost the Run its report, so it only warns.
  *
- * This is the use-case side of the Mirror gap: it reads the directory and each
- * entry's size and hands both to the rule, which owns what "present" means. An
- * entry whose size cannot be read reads absent instead of failing the report.
+ * This is the use-case side of the gallery archive comparison: it reads the
+ * directory and each entry's size and hands both to the rule, which owns what
+ * "present" means. An entry whose size cannot be read reads absent instead of
+ * failing the report.
  */
 function refreshGalleryStats(
   context: RunContext,
@@ -198,9 +204,14 @@ function readMirrorFiles(imagesDir: string): WallpaperFileSighting[] {
   })
 }
 
-/** One warning per defect the report found, after the report is the Run's record. */
+/**
+ * One warning per defect the report found, after the report is the Run's record.
+ * The extra warning interprets the archive the way the verdict does: it names
+ * only the unknown files, and a retired-only Mirror is clean, so it is silent.
+ */
 function raiseDefectWarnings(logger: Logger, report: RunReport): void {
   const d = report.defects
+  const unknownOnDisk = unknownOnDiskOf(report.gallery.mirror)
   if (d.nonConverged) logger.warn({ defect: 'nonConverged' }, 'the gallery list did not answer')
   if (d.emptyResult)
     logger.warn({ defect: 'emptyResult' }, 'no Wallpapers to download — was the list read?')
@@ -228,14 +239,14 @@ function raiseDefectWarnings(logger: Logger, report: RunReport): void {
       },
       'the official gallery lists Wallpapers that are not on disk',
     )
-  if (d.mirrorGap !== null && d.mirrorGap.extra > 0)
+  if (unknownOnDisk.length > 0)
     logger.warn(
       {
         defect: 'mirrorGap',
-        extra: d.mirrorGap.extra,
-        files: report.gallery.mirror?.extraOnDisk.files,
+        extra: unknownOnDisk.length,
+        files: unknownOnDisk,
       },
-      'files on disk that the official gallery does not list',
+      'files on disk that no recorded Gallery list has named',
     )
 }
 

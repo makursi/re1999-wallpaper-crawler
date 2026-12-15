@@ -90,9 +90,12 @@ const NO_GAP: GalleryStats = {
   newSinceLastRun: 0,
   newFiles: [],
   firstRun: false,
+  everListed: 2,
   mirror: {
     missingFromDisk: { count: 0, files: [] },
     extraOnDisk: { count: 0, files: [] },
+    retiredOnDisk: { count: 0, files: [] },
+    retiredMissingFromDisk: { count: 0, files: [] },
   },
 }
 
@@ -101,11 +104,19 @@ const UNAVAILABLE: GalleryStats = {
   newSinceLastRun: null,
   newFiles: [],
   firstRun: false,
+  everListed: null,
   mirror: null,
 }
 
 function stateOf(runId: string): GalleryState {
-  return { version: 1, ids: [1011, 1012], updatedAt: FINISHED_AT, runId }
+  return {
+    version: 1,
+    ids: [1011, 1012],
+    names: ['1011.jpg', '1012.jpg'],
+    asserted: [],
+    updatedAt: FINISHED_AT,
+    runId,
+  }
 }
 
 function fixtureLog(name: string): string {
@@ -152,7 +163,14 @@ describe('a list-driven Run report', () => {
 
     const verdict = assessRun(
       parsed,
-      { version: 1, ids: [1000, 1001], updatedAt: FINISHED_AT, runId: META.runId },
+      {
+        version: 1,
+        ids: [1000, 1001],
+        names: [],
+        asserted: [],
+        updatedAt: FINISHED_AT,
+        runId: META.runId,
+      },
       () => true,
     )
     expect(verdict.verdict).toBe('clean')
@@ -176,7 +194,14 @@ describe('a list-driven Run report', () => {
 
     const verdict = assessRun(
       parsed,
-      { version: 1, ids: [], updatedAt: FINISHED_AT, runId: META.runId },
+      {
+        version: 1,
+        ids: [],
+        names: [],
+        asserted: [],
+        updatedAt: FINISHED_AT,
+        runId: META.runId,
+      },
       () => true,
     )
     expect(verdict.verdict).toBe('defect')
@@ -207,6 +232,115 @@ describe('a failure class across the report seam (#178)', () => {
     expect(parsed).not.toBeNull()
     expect(parsed?.failures).toEqual(report.failures)
     expect(parsed?.download.failureGroups).toEqual([{ class: 'network', count: 1 }])
+  })
+})
+
+describe('the archive ledger across the report seam (#186)', () => {
+  it('round-trips ever-listed and retired counts while mirrorGap keeps its meaning', () => {
+    const discovery = discoverFromList(listOf([`${CDN}/1012.jpg`]), 160)
+    const gallery: GalleryStats = {
+      officialTotal: 1,
+      newSinceLastRun: 0,
+      newFiles: [],
+      firstRun: false,
+      everListed: 3,
+      mirror: {
+        missingFromDisk: { count: 0, files: [] },
+        extraOnDisk: { count: 2, files: ['retired.jpg', 'stray.jpg'] },
+        retiredOnDisk: { count: 1, files: ['retired.jpg'] },
+        retiredMissingFromDisk: { count: 1, files: ['gone.jpg'] },
+      },
+    }
+    const report = buildRunReport(META, FINISHED_AT, {
+      discovery: discovery.stats,
+      metrics: classifyOutcomes([
+        { kind: 'skipped', url: discovery.assets[0].url, filename: '1012.jpg' },
+      ]),
+      gallery,
+      ...discovery.capture,
+    })
+
+    expect(report.gallery.everListed).toBe(3)
+    expect(report.gallery.mirror?.retiredOnDisk).toEqual({
+      count: 1,
+      files: ['retired.jpg'],
+    })
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
+
+    const parsed = roundTrip(report)
+    expect(parsed).not.toBeNull()
+    expect(parsed?.gallery.everListed).toBe(3)
+    expect(parsed?.gallery.mirror?.retiredOnDisk).toEqual({
+      count: 1,
+      files: ['retired.jpg'],
+    })
+    expect(parsed?.gallery.mirror?.retiredMissingFromDisk).toEqual({
+      count: 1,
+      files: ['gone.jpg'],
+    })
+    expect(parsed?.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
+
+    // #187 separates the extra files: retired art is clean, the unknown one is
+    // what keeps this Run explained.
+    const verdict = assessRun(
+      parsed,
+      {
+        version: 1,
+        ids: [1000],
+        names: [],
+        asserted: [],
+        updatedAt: FINISHED_AT,
+        runId: META.runId,
+      },
+      () => true,
+    )
+    expect(verdict.verdict).toBe('explained')
+    expect(verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 1 }])
+    expect(verdict.unknownOnDisk).toEqual(['stray.jpg'])
+  })
+
+  it('reads a Run whose only extras are retired entries as clean', () => {
+    const discovery = discoverFromList(listOf([`${CDN}/1012.jpg`]), 160)
+    const gallery: GalleryStats = {
+      officialTotal: 1,
+      newSinceLastRun: 0,
+      newFiles: [],
+      firstRun: false,
+      everListed: 2,
+      mirror: {
+        missingFromDisk: { count: 0, files: [] },
+        extraOnDisk: { count: 1, files: ['978_retired.jpg'] },
+        retiredOnDisk: { count: 1, files: ['978_retired.jpg'] },
+        retiredMissingFromDisk: { count: 0, files: [] },
+      },
+    }
+    const report = buildRunReport(META, FINISHED_AT, {
+      discovery: discovery.stats,
+      metrics: classifyOutcomes([
+        { kind: 'skipped', url: discovery.assets[0].url, filename: '1012.jpg' },
+      ]),
+      gallery,
+      ...discovery.capture,
+    })
+
+    const parsed = roundTrip(report)
+    expect(parsed).not.toBeNull()
+
+    const verdict = assessRun(
+      parsed,
+      {
+        version: 1,
+        ids: [1000],
+        names: [],
+        asserted: [],
+        updatedAt: FINISHED_AT,
+        runId: META.runId,
+      },
+      () => true,
+    )
+    expect(verdict.verdict).toBe('clean')
+    expect(verdict.explained).toEqual([])
+    expect(verdict.unknownOnDisk).toEqual([])
   })
 })
 

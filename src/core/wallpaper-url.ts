@@ -10,7 +10,7 @@
 // `wallpaperNameOf` is the one name rule the asset, the Mirror check and the
 // Gallery state share, `isWallpaperFile` recognises a file on disk (the Mirror
 // size counts them), and `isPresentWallpaperFile` is the one presence rule the
-// content-hash skip, the Mirror gap and the check command's probe all call: a
+// content-hash skip, the Mirror readings and the check command's probe all call: a
 // Wallpaper is present only when its name is there and it is non-empty.
 
 export const IMAGE_EXTENSIONS: readonly string[] = ['.png', '.jpg', '.jpeg', '.webp', '.gif']
@@ -136,9 +136,9 @@ export interface WallpaperFileSighting {
 /**
  * Whether the Mirror holds this Wallpaper file. Presence has one meaning: the
  * name is there and the file is non-empty. A 0-byte file is therefore absent —
- * the content-hash skip downloads it again, the Mirror gap reports it missing,
- * and the check command's probe rejects it. A dot-prefixed name is a temporary
- * or state file, never a Wallpaper, even when it holds bytes.
+ * the content-hash skip downloads it again, the Mirror readings report it
+ * missing, and the check command's probe rejects it. A dot-prefixed name is a
+ * temporary or state file, never a Wallpaper, even when it holds bytes.
  *
  * A non-empty truncated file still counts: telling it from a small image needs
  * the file's bytes, which is a separate decision (`docs/notes/atomic-write.md`,

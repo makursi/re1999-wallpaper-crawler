@@ -36,11 +36,13 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { ParsedRunReport } from '../../../../src/core/report/run-log.js'
 import { parseRunReport } from '../../../../src/core/report/run-log.js'
 import { newestRunLogPath } from '../../../../src/core/run-log-file.js'
 import { wallpaperNameOf } from '../../../../src/core/wallpaper-url.js'
 import { GALLERY_LIST_PATH } from '../../../../src/infrastructure/config/config-read.js'
 import { DATA_LAYOUT_VERSION } from '../../../../src/infrastructure/storage/data-layout.js'
+import { readGalleryState } from '../../../../src/infrastructure/storage/gallery-state-file.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..')
 /** The one command: `pnpm wallpaper <run|check>` runs this script with the subcommand. */
@@ -350,7 +352,13 @@ async function runCommand(
 }
 
 /** A temporary installation: an empty application root and a data root of its own. */
-function installation(prefix: string): { appRoot: string; dataRoot: string; install: string } {
+interface Installation {
+  appRoot: string
+  dataRoot: string
+  install: string
+}
+
+function installation(prefix: string): Installation {
   const install = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   roots.push(install)
   // An empty application root, so there is no `.env` to read.
@@ -371,6 +379,48 @@ function runEnvironment(
     BASE_ORIGIN: origin,
     LOG_LEVEL: 'info',
   })
+}
+
+/**
+ * Run the command once against the stub and read the report its Run log carries:
+ * the steps every archive case shares. Each case still seeds its own Mirror and
+ * state before calling this and asserts the report it gets back.
+ */
+async function runAndReadReport(
+  target: Installation,
+  stub: Stub,
+): Promise<{ report: ParsedRunReport; logFile: string }> {
+  const outcome = await runCommand(
+    ['run'],
+    runEnvironment(target, stub.origin),
+    path.join(target.install, 'child-output.log'),
+  )
+  if (outcome.code !== 0) {
+    throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
+  }
+  const logFile = newestRunLogPath(path.join(target.dataRoot, 'logs'))
+  if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
+  const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
+  if (report === null) {
+    throw new Error(`the Run log carries no readable run_report\n${outcome.output}`)
+  }
+  return { report, logFile }
+}
+
+/**
+ * Ask the check subcommand for the Run's verdict, require exit 0, and return
+ * what it printed. The archive cases assert the verdict and ledger lines from it.
+ */
+async function checkRun(target: Installation, stub: Stub): Promise<string> {
+  const check = await runCommand(
+    ['check'],
+    runEnvironment(target, stub.origin),
+    path.join(target.install, 'check-output.log'),
+  )
+  if (check.code !== 0) {
+    throw new Error(`the check subcommand exited ${check.code}, not 0\n${check.output}`)
+  }
+  return check.output
 }
 
 /** Whether a parsed value is a JSON object rather than a primitive or an array. */
@@ -589,6 +639,26 @@ describe('the wallpaper command as a real process', () => {
     expect(fs.readFileSync(path.join(imagesDir, wallpaperNameOf(saved.path)))).toEqual(saved.bytes)
     expect(stub.requests).toContain(`GET ${refused.path}`)
     expect(stub.requests).toContain(`GET ${saved.path}`)
+
+    // The missing listed Wallpaper is a real defect: the check names it in the
+    // Mirror reading and exits 1, even though the Run itself completed.
+    const check = await runCommand(
+      ['check'],
+      childEnvironment({
+        RE1999_APP_ROOT: appRoot,
+        RE1999_DATA_ROOT: dataRoot,
+        BASE_ORIGIN: stub.origin,
+        LOG_LEVEL: 'info',
+      }),
+      path.join(install, 'check-output.log'),
+    )
+    if (check.code !== 1) {
+      throw new Error(`the check subcommand exited ${check.code}, not 1\n${check.output}`)
+    }
+    expect(check.output).toContain('Verdict : defect')
+    expect(check.output).toContain(
+      'Mirror : missing 1, extra 0, retired 0, unknown 0, retired missing 0',
+    )
   }, 120_000)
 
   it('refuses a newer data layout with a Chinese refusal and a non-zero exit', async () => {
@@ -735,6 +805,204 @@ describe('the wallpaper command as a real process', () => {
     expect(outcome.output).toContain(`Run id : ${FIXTURE_RUN_ID}`)
     expect(outcome.output).toContain('Verdict : clean')
     expect(outcome.output).toContain('Run report : present')
+    // The fixture is an old log: no ever-listed count and no retired buckets.
+    // The readings say "not recorded" rather than inventing a zero, and the
+    // unknown count is the whole extra bucket.
+    expect(outcome.output).toContain('everListed not recorded')
+    expect(outcome.output).toContain(
+      'Mirror : missing 0, extra 0, retired not recorded, unknown 0, retired missing not recorded',
+    )
+  }, 120_000)
+})
+
+describe('the Mirror as an archive (#186)', () => {
+  it('tells a retired file from an unknown file in the report', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-archive-')
+    const imagesDir = path.join(dataRoot, 'images')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    const retiredName = '978_retired.jpg'
+    const unknownName = 'stray.jpg'
+    fs.writeFileSync(path.join(imagesDir, retiredName), JPEG_ONE_PIXEL)
+    fs.writeFileSync(path.join(imagesDir, unknownName), PNG_ONE_PIXEL)
+    const previousIds = [978, ...WALLPAPERS.map(wallpaper => wallpaper.id)].toSorted(
+      (a, b) => a - b,
+    )
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: previousIds,
+        names: [retiredName],
+        asserted: [],
+        updatedAt: '2026-12-14T00:10:00.000Z',
+        runId: '2026-12-14T00-00-00',
+      })}\n`,
+    )
+
+    // The stub list names the two Wallpapers and neither seeded file: the
+    // retired name is known only from the state's name history, and the
+    // stranger has never been listed at all.
+    const stub = await startStub()
+    const { report, logFile } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
+
+    expect(report.gallery.everListed).toBe(3)
+    expect(report.gallery.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: {
+        count: 2,
+        files: [retiredName, unknownName].toSorted(),
+      },
+      retiredOnDisk: { count: 1, files: [retiredName] },
+      retiredMissingFromDisk: { count: 0, files: [] },
+    })
+    // `extraOnDisk` and `mirrorGap.extra` still count both files together;
+    // `retiredOnDisk` names the one that is official art, leaving the other
+    // as the unknown remainder.
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 2 })
+    expect(
+      report.gallery.mirror?.extraOnDisk.files.filter(
+        name => !report.gallery.mirror?.retiredOnDisk?.files.includes(name),
+      ),
+    ).toEqual([unknownName])
+    // The Run's own defect warning interprets the report the same way: it names
+    // only the unknown file, never the retired art beside it.
+    const warnings = readJsonLines(logFile).filter(record => record.defect === 'mirrorGap')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ extra: 1, files: [unknownName] })
+
+    // The state carried both old and new names forward, and nothing was moved
+    // or deleted from the Mirror by the classification.
+    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    expect(state?.names).toEqual(
+      [...WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)), retiredName].toSorted(),
+    )
+    expect(state?.ids).toEqual(previousIds)
+    expect(fs.readFileSync(path.join(imagesDir, retiredName))).toEqual(JPEG_ONE_PIXEL)
+    expect(fs.readFileSync(path.join(imagesDir, unknownName))).toEqual(PNG_ONE_PIXEL)
+
+    // The check names the file it cannot account for: `extra` alone would let a
+    // retired entry and a stranger read the same way (#187).
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : explained')
+    expect(checkOutput).toContain(
+      'Mirror : missing 0, extra 2, retired 1, unknown 1, retired missing 0',
+    )
+    expect(checkOutput).toContain(`mirrorGap: unknown 1: ${unknownName}`)
+  }, 120_000)
+})
+
+describe('the verdict reads retired art as clean (#187)', () => {
+  it('answers clean and exits 0 when every extra on disk is a retired entry', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-retired-clean-')
+    const imagesDir = path.join(dataRoot, 'images')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    // The site delisted this entry; its file is complete and named by the
+    // state's history, so the archive treats it as retired art, not a gap.
+    const retiredName = '978_retired.jpg'
+    fs.writeFileSync(path.join(imagesDir, retiredName), JPEG_ONE_PIXEL)
+    const previousIds = [978, ...WALLPAPERS.map(wallpaper => wallpaper.id)].toSorted(
+      (a, b) => a - b,
+    )
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: previousIds,
+        names: [retiredName],
+        updatedAt: '2026-12-14T00:10:00.000Z',
+        runId: '2026-12-14T00-00-00',
+      })}\n`,
+    )
+
+    const stub = await startStub()
+    const { report, logFile } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
+
+    expect(report.gallery.everListed).toBe(3)
+    expect(report.gallery.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: { count: 1, files: [retiredName] },
+      retiredOnDisk: { count: 1, files: [retiredName] },
+      retiredMissingFromDisk: { count: 0, files: [] },
+    })
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 1 })
+    // A retired-only Run does not warn about a Mirror gap: since #187 its
+    // extras are clean.
+    expect(readJsonLines(logFile).filter(record => record.defect === 'mirrorGap')).toEqual([])
+
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : clean')
+    expect(checkOutput).toContain('everListed 3')
+    expect(checkOutput).toContain(
+      'Mirror : missing 0, extra 1, retired 1, unknown 0, retired missing 0',
+    )
+    expect(checkOutput).not.toContain('mirrorGap:')
+  }, 180_000)
+})
+
+describe('the Mirror as an archive: the owner assertion (#188)', () => {
+  it('classifies the three asserted files as retired when no list names them', async () => {
+    const { appRoot, dataRoot, install } = installation('run-entry-asserted-')
+    const imagesDir = path.join(dataRoot, 'images')
+    fs.mkdirSync(imagesDir, { recursive: true })
+    // The three official files the owner established were delisted before the
+    // name history existed: no stub list will name them, so only the state's
+    // assertion can classify them as retired.
+    const assertedNames = [
+      '978.竖版-2560x1440_61032b056992416faaf041b01d7c1633.jpg',
+      '979.横版-1125x2436_ea7971311ac24fc5ad8ef21985726eca.jpg',
+      '980.竖版-2560x1440_ad5bbcee376f4f6e83cb3581129cf3ab.jpg',
+    ]
+    for (const name of assertedNames) {
+      fs.writeFileSync(path.join(imagesDir, name), JPEG_ONE_PIXEL)
+    }
+    const previousIds = [978, 979, 980, ...WALLPAPERS.map(wallpaper => wallpaper.id)].toSorted(
+      (a, b) => a - b,
+    )
+    fs.writeFileSync(
+      path.join(imagesDir, '.gallery-state.json'),
+      `${JSON.stringify({
+        version: 1,
+        ids: previousIds,
+        names: [],
+        asserted: assertedNames,
+        updatedAt: '2026-12-14T00:10:00.000Z',
+        runId: '2026-12-14T00-00-00',
+      })}\n`,
+    )
+
+    const stub = await startStub()
+    const { report } = await runAndReadReport({ appRoot, dataRoot, install }, stub)
+
+    // The stub list names only the two Wallpapers; assertions supply the three
+    // names the history never saw, so they count as ever listed and retire.
+    expect(report.gallery.everListed).toBe(5)
+    expect(report.gallery.mirror).toEqual({
+      missingFromDisk: { count: 0, files: [] },
+      extraOnDisk: { count: 3, files: assertedNames.toSorted() },
+      retiredOnDisk: { count: 3, files: assertedNames.toSorted() },
+      retiredMissingFromDisk: { count: 0, files: [] },
+    })
+    expect(report.defects.mirrorGap).toEqual({ missing: 0, extra: 3 })
+
+    // The assertion is preserved unchanged through the Run's write, and the
+    // files stay where they were: the assertion classifies, it does not move,
+    // rename or hide them.
+    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    expect(state?.asserted).toEqual(assertedNames)
+    expect(state?.names).toEqual(
+      WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)).toSorted(),
+    )
+    for (const name of assertedNames) {
+      expect(fs.readFileSync(path.join(imagesDir, name))).toEqual(JPEG_ONE_PIXEL)
+    }
+    // The assertion reaches the verdict too: every extra is retired art, so
+    // the check reads the Run clean.
+    const checkOutput = await checkRun({ appRoot, dataRoot, install }, stub)
+    expect(checkOutput).toContain('Verdict : clean')
+    expect(checkOutput).toContain('everListed 5')
+    expect(checkOutput).toContain(
+      'Mirror : missing 0, extra 3, retired 3, unknown 0, retired missing 0',
+    )
   }, 120_000)
 })
 

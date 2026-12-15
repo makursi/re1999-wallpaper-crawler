@@ -2,9 +2,11 @@
 //
 // The site's list endpoint is the source of truth for what the gallery holds
 // (see source/re1999/gallery-schema.ts). This module keeps the one thing the
-// endpoint cannot answer on its own — which entries the previous Run already
-// saw — and derives the per-Run numbers from it: what is new, and how the local
-// mirror compares to the official list.
+// endpoint cannot answer on its own — which entries and file names previous
+// Runs already saw, plus the names the owner asserted were official before the
+// history — and derives the per-Run numbers from it: what is new, how today's
+// list compares to the local archive, and which file the list no longer names
+// is a retired official entry rather than an unknown file (ADR 0027).
 //
 // This is the rule half. The file it lives in — `images/.gallery-state.json`,
 // next to the mirror it describes, and the tolerance for a missing or superseded
@@ -23,13 +25,55 @@ export interface GalleryState {
   version: typeof GALLERY_STATE_VERSION
   /** Every entry id the gallery has exposed, ascending. */
   ids: number[]
+  /**
+   * Every official file name a Gallery list has named, deduplicated and
+   * ascending. The union of every Run's names: a record, never pruned, so a
+   * retired entry's file is recognised on the next Run (#186).
+   */
+  names: string[]
+  /**
+   * File names the owner asserts were official before the name history existed.
+   * Written once by hand and preserved unchanged by every Run — same names,
+   * same order — never merged into `names`, sorted, pruned or turned into an
+   * ignore list. An asserted name is still counted and classified as retired
+   * (#188).
+   */
+  asserted: string[]
   updatedAt: string
   runId: string
 }
 
-export interface MirrorGap {
+/**
+ * One `{count, files}` reading in the report's `gallery.mirror` block: the two
+ * directions of the Mirror gap and the two retired archive readings share this
+ * shape. It is named for the shape, not for the gap, because retired readings
+ * are not gaps (#185, ADR 0027).
+ */
+export interface FileGroup {
   count: number
   files: string[]
+}
+
+/**
+ * The five buckets of the archive ledger: today's list, the state's name
+ * history and the Mirror's complete files are three views of the same set.
+ */
+export interface MirrorBuckets {
+  /** Named by today's list and complete on disk. */
+  listedPresent: string[]
+  /** Named by today's list and not complete on disk. */
+  listedMissing: string[]
+  /** Named by an earlier list or asserted by the owner, not today, and complete on disk. */
+  retiredPresent: string[]
+  /** Named by an earlier list or asserted by the owner, not today, and not complete on disk. */
+  retiredAbsent: string[]
+  /** Complete on disk, never named by a list the program has and not asserted. */
+  unknown: string[]
+  /**
+   * The distinct names ever listed or asserted, the four ledger buckets' sum.
+   * Computed with the buckets so the report never rebuilds the union (#186).
+   */
+  everListed: number
 }
 
 export interface GalleryStats {
@@ -39,8 +83,22 @@ export interface GalleryStats {
   newSinceLastRun: number | null
   newFiles: string[]
   firstRun: boolean
-  /** How `images/` compares to the list; `null` when the list was unavailable. */
-  mirror: { missingFromDisk: MirrorGap; extraOnDisk: MirrorGap } | null
+  /**
+   * Distinct file names the gallery has ever listed or the owner asserted;
+   * `null` when the list was unavailable. Not checked is `null`, never `0`
+   * (#186, #188).
+   */
+  everListed: number | null
+  /**
+   * How `images/` compares to the list and the archive's retired readings;
+   * `null` when the list was unavailable.
+   */
+  mirror: {
+    missingFromDisk: FileGroup
+    extraOnDisk: FileGroup
+    retiredOnDisk: FileGroup
+    retiredMissingFromDisk: FileGroup
+  } | null
 }
 
 export interface GallerySnapshot {
@@ -68,10 +126,79 @@ export interface GalleryStateStore {
 }
 
 /**
+ * The five buckets, from today's list, the state's historical names, the
+ * owner's asserted names and the Mirror's complete files. One computation owns
+ * all five and their ever-listed count, so the report's numbers cannot drift
+ * from each other. The ledger identities are the tests' subject:
+ *
+ *   disk files    = listed present + retired present + unknown
+ *   today's list  = listed present + listed missing
+ *   ever listed   = listed present + listed missing + retired present + retired absent
+ *   extra on disk = retired present + unknown
+ *
+ * Presence is the one presence rule: a dot-prefixed or 0-byte file is absent.
+ */
+export function classifyMirror(
+  list: GalleryList,
+  historyNames: readonly string[],
+  diskFiles: readonly WallpaperFileSighting[],
+  assertedNames: readonly string[],
+): MirrorBuckets {
+  const officialNames = officialNamesOf(list)
+  const priorNames = new Set([...historyNames, ...assertedNames])
+  const presentNames = new Set(
+    diskFiles.filter(file => isPresentWallpaperFile(file)).map(file => file.name),
+  )
+  const listedPresent = [...officialNames].filter(name => presentNames.has(name))
+  const listedMissing = [...officialNames].filter(name => !presentNames.has(name))
+  const retired = [...priorNames].filter(name => !officialNames.has(name)).toSorted()
+  const retiredPresent = retired.filter(name => presentNames.has(name))
+  const retiredAbsent = retired.filter(name => !presentNames.has(name))
+  const unknown = [...presentNames]
+    .filter(name => !officialNames.has(name) && !priorNames.has(name))
+    .toSorted()
+
+  return {
+    listedPresent,
+    listedMissing,
+    retiredPresent,
+    retiredAbsent,
+    unknown,
+    everListed:
+      listedPresent.length + listedMissing.length + retiredPresent.length + retiredAbsent.length,
+  }
+}
+
+/**
+ * The unknown files a report's Mirror block still cannot account for:
+ * `extraOnDisk.files` minus `retiredOnDisk.files`, sorted. This is the one
+ * subtraction the Run's own warning and the verdict both read (#187); an old
+ * log that recorded no retired group leaves every extra unknown.
+ */
+export function unknownOnDiskOf(
+  mirror: {
+    extraOnDisk: { files: readonly string[] }
+    retiredOnDisk?: { files: readonly string[] }
+  } | null,
+): string[] {
+  if (mirror === null) return []
+  const retired = new Set(mirror.retiredOnDisk?.files ?? [])
+  return mirror.extraOnDisk.files.filter(file => !retired.has(file)).toSorted()
+}
+
+/** One `{count, files}` group, sized once from the files it carries. */
+function groupOf(files: string[]): FileGroup {
+  return { count: files.length, files }
+}
+
+/**
  * Compare the official list with the mirror and remember the ids for the next
- * Run. Both directions of the gap use the one presence rule: an official entry
- * is missing unless the Mirror holds a complete file under its name, and only a
- * complete file the list does not name is extra.
+ * Run, and the file names the list has named. The five buckets come from
+ * `classifyMirror`, which also returns the ever-listed count; `missingFromDisk`
+ * is today's missing entries and `extraOnDisk` is still every complete file
+ * today's list does not name (retired art plus unknown files). The names
+ * history is the union of every list's names, never replaced or pruned; the
+ * owner's `asserted` list is preserved unchanged.
  */
 export function mergeGalleryStats(
   previous: GalleryState | null,
@@ -81,16 +208,14 @@ export function mergeGalleryStats(
 ): { state: GalleryState; stats: GalleryStats } {
   const previousIds = previous?.ids ?? []
   const knownIds = new Set(previousIds)
+  const previousNames = previous?.names ?? []
+  const previousAsserted = previous?.asserted ?? []
   const officialNames = officialNamesOf(list)
-  const bytesByName = new Map(diskFiles.map(file => [file.name, file.bytes]))
-  const present = (name: string): boolean =>
-    isPresentWallpaperFile({ name, bytes: bytesByName.get(name) ?? null })
+  const names = [...new Set([...previousNames, ...officialNames])].toSorted()
+  const buckets = classifyMirror(list, previousNames, diskFiles, previousAsserted)
 
   const newEntries = previous === null ? [] : list.entries.filter(e => !knownIds.has(e.id))
-  const missing = [...officialNames].filter(name => !present(name))
-  const extra = diskFiles
-    .filter(file => isPresentWallpaperFile(file) && !officialNames.has(file.name))
-    .map(file => file.name)
+  const extra = [...buckets.retiredPresent, ...buckets.unknown].toSorted()
 
   return {
     state: {
@@ -99,6 +224,12 @@ export function mergeGalleryStats(
       ids: [...new Set([...previousIds, ...list.entries.map(entry => entry.id)])].toSorted(
         (a, b) => a - b,
       ),
+      // Union, never replace: a retired name is how its file stays recognised
+      // as official art rather than becoming unknown.
+      names,
+      // Copied verbatim from the owner's edit: the assertion is not merged into
+      // the observations, sorted, pruned or used to hide a file.
+      asserted: previousAsserted,
       updatedAt: at,
       runId,
     },
@@ -107,9 +238,12 @@ export function mergeGalleryStats(
       newSinceLastRun: previous === null ? null : newEntries.length,
       newFiles: newEntries.map(entry => wallpaperNameOf(entry.url)),
       firstRun: previous === null,
+      everListed: buckets.everListed,
       mirror: {
-        missingFromDisk: { count: missing.length, files: missing },
-        extraOnDisk: { count: extra.length, files: extra.toSorted() },
+        missingFromDisk: groupOf(buckets.listedMissing),
+        extraOnDisk: groupOf(extra),
+        retiredOnDisk: groupOf(buckets.retiredPresent),
+        retiredMissingFromDisk: groupOf(buckets.retiredAbsent),
       },
     },
   }
@@ -126,6 +260,9 @@ export function unavailableGalleryStats(previous: GalleryState | null): GalleryS
     newSinceLastRun: null,
     newFiles: [],
     firstRun: previous === null,
+    // The list was not read, so what it has ever named is not checked — a
+    // `null`, never a zero.
+    everListed: null,
     mirror: null,
   }
 }
