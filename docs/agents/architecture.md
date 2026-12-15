@@ -17,7 +17,7 @@ src/                             — the program's source root (a layout, not a 
 │   └── cli/
 │       ├── main.ts              — the `run` command's glue: start the composition root → RunService → the terminal summary; owns the exit code (exercised by the end-to-end command test)
 │       ├── check-run.ts         — the `check` command's glue: start the composition root → VerdictService → the verdict printer; owns exit 0/1 (exercised by the end-to-end command test)
-│       ├── entry.ts             — what both entries share: the migration notice and the one failure path (a layout refusal as itself, anything else as `Fatal:`), so the two glue files cannot spell them differently (exercised by the end-to-end command test)
+│       ├── entry.ts             — what both entries share: the migration notice and the one failure path (a layout or Run refusal as itself, anything else as `Fatal:`), so the two glue files cannot spell them differently (exercised by the end-to-end command test)
 │       ├── summary.ts           — the Run's terminal summary: the download numbers, the failures, the Mirror size and the Gallery total
 │       └── verdict.ts           — the check command's output: the three-state verdict, the defects and the explained reasons, one line each
 ├── application/                 — the sequence and the use cases; imports core/ and infrastructure/
