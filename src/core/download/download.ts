@@ -13,7 +13,9 @@
 //
 // This module writes no file of its own accord. It reads the Mirror twice — the
 // skip's size check, and the byte count the report carries after a write — and
-// hands the bytes to the mechanism, which the composition root binds.
+// hands the bytes to the mechanism, which the composition root binds. A failed
+// download carries its class: `http` when the site answered with a failing
+// status, `network` when the request rejected or the write failed.
 
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
@@ -22,7 +24,7 @@ import * as path from 'node:path'
 import type { Logger } from 'pino'
 
 import type { ImageAsset } from '../assets/image-asset.js'
-import type { DownloadOutcome } from '../report/report.js'
+import type { DownloadFailureClass, DownloadOutcome } from '../report/report.js'
 import { isPresentWallpaperFile } from '../wallpaper-url.js'
 
 // ── error carrying an HTTP status ──────────────────────────────────
@@ -231,11 +233,13 @@ export async function downloadOne(
     }
   } catch (err) {
     const status = err instanceof HttpError ? err.status : undefined
+    const failureClass: DownloadFailureClass = err instanceof HttpError ? 'http' : 'network'
     return {
       kind: 'failed',
       url: absUrl,
       filename,
       reason: String(err),
+      class: failureClass,
       status,
       // a failed 403 means the retry was attempted and still failed
       retried: status === 403 ? true : undefined,
@@ -279,6 +283,7 @@ function logOutcome(logger: Logger, outcome: DownloadOutcome): void {
       logger.warn(
         {
           url: outcome.url,
+          class: outcome.class,
           status: outcome.status,
           retried: outcome.retried,
           reason: outcome.reason,

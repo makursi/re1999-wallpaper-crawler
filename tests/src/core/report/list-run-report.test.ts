@@ -184,6 +184,32 @@ describe('a list-driven Run report', () => {
   })
 })
 
+describe('a failure class across the report seam (#178)', () => {
+  it('round-trips a status-less failure group through the reader', () => {
+    const discovery = discoverFromList(listOf([`${CDN}/1012.jpg`]), 160)
+    const report = buildRunReport(META, FINISHED_AT, {
+      discovery: discovery.stats,
+      metrics: classifyOutcomes([
+        {
+          kind: 'failed',
+          url: discovery.assets[0].url,
+          filename: '1012.jpg',
+          class: 'network',
+          reason: 'TypeError: fetch failed',
+          retried: false,
+        },
+      ]),
+      gallery: NO_GAP,
+      ...discovery.capture,
+    })
+
+    const parsed = roundTrip(report)
+    expect(parsed).not.toBeNull()
+    expect(parsed?.failures).toEqual(report.failures)
+    expect(parsed?.download.failureGroups).toEqual([{ class: 'network', count: 1 }])
+  })
+})
+
 describe('the two report shapes (#161)', () => {
   it('reads a log written before the retirement and keeps the keys it carried', () => {
     const log = fixtureLog('pre-change-run-log.jsonl')

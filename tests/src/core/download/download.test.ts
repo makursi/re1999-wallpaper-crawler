@@ -237,6 +237,7 @@ describe('downloadOne', () => {
     expect(outcome).toMatchObject({
       kind: 'failed',
       filename: '1012.jpg',
+      class: 'http',
       status: 403,
       retried: true,
     })
@@ -244,7 +245,41 @@ describe('downloadOne', () => {
     expect(fs.readdirSync(dir)).toEqual([])
   })
 
-  it('reports a write that fails as a failed outcome and leaves no file under the final name', async () => {
+  it('classifies an HTTP status failure as http', async () => {
+    const dir = scratch()
+    const { fetchImpl } = scripted(404)
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'http',
+      status: 404,
+    })
+  })
+
+  it('classifies a rejected request as network, with no status and no retry', async () => {
+    const dir = scratch()
+    let calls = 0
+    const fetchImpl: DownloadFetch = async () => {
+      calls++
+      throw new TypeError('fetch failed')
+    }
+
+    const outcome = await downloadOne(ASSET, { destDir: dir, ...mechanisms(fetchImpl) })
+
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      filename: '1012.jpg',
+      class: 'network',
+    })
+    expect(outcome).toHaveProperty('status', undefined)
+    expect(calls).toBe(1)
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('classifies a failed write as network and leaves no file under the final name', async () => {
     const dir = scratch()
     const { fetchImpl } = scripted(200)
     const writes: { file: string; payload: string }[] = []
@@ -261,6 +296,7 @@ describe('downloadOne', () => {
     expect(outcome).toMatchObject({
       kind: 'failed',
       filename: '1012.jpg',
+      class: 'network',
       reason: expect.stringContaining('ENOSPC'),
     })
     expect(fs.readdirSync(dir)).toEqual([])

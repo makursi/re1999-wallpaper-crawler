@@ -125,6 +125,13 @@ _Avoid_: fetching, saving
 **Download outcome**:
 The classification of one attempted download — `ok`, `skipped`, or `failed`.
 A repaired empty file is `ok`, because the Run did fetch it this time.
+A `failed` outcome carries its class: `http` when the failure had an HTTP
+status, `network` when the request rejected or the write failed, `timeout` when
+the deadline aborted it, and `not-an-image` when the bytes failed the image
+check. The union declares all four; #179 and #181 add the `timeout` and
+`not-an-image` producers (#178). The Run report's failure entries carry the
+class, and `failureGroups` groups by status when there is one and by class when
+there is not.
 _Avoid_: result, status
 
 **Content-hash skip**:
