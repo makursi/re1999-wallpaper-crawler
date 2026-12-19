@@ -15,13 +15,13 @@
 // reaches the final name, so it cannot read as "no record yet" and cost the Run
 // its new-since-the-last-Run baseline.
 
-import * as fs from 'node:fs'
+import * as fs from 'node:fs/promises'
 
 import { z } from 'zod'
 
 import type { GalleryState } from '../../core/gallery/gallery-state.js'
 import { GALLERY_STATE_VERSION } from '../../core/gallery/gallery-state.js'
-import { writeFileAtomically } from './atomic-write.js'
+import { publishText } from './atomic-write.js'
 
 const stateSchema = z.object({
   version: z.literal(GALLERY_STATE_VERSION),
@@ -40,9 +40,9 @@ const stateSchema = z.object({
  * The state record in `file`, or `null` when there is no usable one. Missing,
  * unreadable or superseded state is not an error.
  */
-export function readGalleryState(file: string): GalleryState | null {
+export async function readGalleryState(file: string): Promise<GalleryState | null> {
   try {
-    const parsed = stateSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')))
+    const parsed = stateSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')))
     return parsed.success
       ? {
           ...parsed.data,
@@ -56,6 +56,6 @@ export function readGalleryState(file: string): GalleryState | null {
 }
 
 /** Write one state record; the caller owns the directory and its errors. */
-export function writeGalleryState(file: string, state: GalleryState): void {
-  writeFileAtomically(file, `${JSON.stringify(state, null, 2)}\n`)
+export async function writeGalleryState(file: string, state: GalleryState): Promise<void> {
+  await publishText(file, `${JSON.stringify(state, null, 2)}\n`)
 }

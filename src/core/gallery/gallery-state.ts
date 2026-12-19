@@ -121,8 +121,8 @@ export interface GallerySnapshot {
  * the record without owning the mechanism.
  */
 export interface GalleryStateStore {
-  read: () => GalleryState | null
-  write: (state: GalleryState) => void
+  read: () => Promise<GalleryState | null>
+  write: (state: GalleryState) => Promise<void>
 }
 
 /**

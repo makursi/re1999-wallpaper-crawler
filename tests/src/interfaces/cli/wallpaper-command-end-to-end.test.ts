@@ -36,9 +36,9 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { newestRunLogPath } from '../../../../src/application/run-log-file.js'
 import type { ParsedRunReport } from '../../../../src/core/report/run-log.js'
 import { parseRunReport } from '../../../../src/core/report/run-log.js'
-import { newestRunLogPath } from '../../../../src/core/run-log-file.js'
 import { wallpaperNameOf } from '../../../../src/core/wallpaper-url.js'
 import { GALLERY_LIST_PATH } from '../../../../src/infrastructure/config/config-read.js'
 import { DATA_LAYOUT_VERSION } from '../../../../src/infrastructure/storage/data-layout.js'
@@ -398,7 +398,7 @@ async function runAndReadReport(
   if (outcome.code !== 0) {
     throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
   }
-  const logFile = newestRunLogPath(path.join(target.dataRoot, 'logs'))
+  const logFile = await newestRunLogPath(path.join(target.dataRoot, 'logs'))
   if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
   const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
   if (report === null) {
@@ -470,7 +470,7 @@ describe('the wallpaper command as a real process', () => {
 
     // 2. The Run log carries the report, readable by the production reader, and
     //    it says the Run read the list and saved every entry it named.
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    const logFile = await newestRunLogPath(path.join(dataRoot, 'logs'))
     if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
     const logText = fs.readFileSync(logFile, 'utf8')
     const report = parseRunReport(logText)
@@ -528,6 +528,24 @@ describe('the wallpaper command as a real process', () => {
     }
     expect(check.output).toContain('Verdict : clean')
     expect(check.output).toContain(`Run id : ${report.runId}`)
+
+    const deep = () =>
+      runCommand(
+        ['check', '--deep'],
+        childEnvironment({
+          RE1999_APP_ROOT: appRoot,
+          RE1999_DATA_ROOT: dataRoot,
+          BASE_ORIGIN: stub.origin,
+        }),
+        path.join(install, 'deep.log'),
+      )
+    const clean = await deep()
+    expect(clean.code).toBe(0)
+    expect(clean.output).toContain('"verified":' + WALLPAPERS.length)
+    fs.writeFileSync(path.join(imagesDir, wallpaperNameOf(WALLPAPERS[0].path)), 'damaged')
+    const broken = await deep()
+    expect(broken.code).toBe(1)
+    expect(broken.output).toContain(wallpaperNameOf(WALLPAPERS[0].path))
   }, 120_000)
 
   it('repairs an empty Wallpaper file instead of skipping it, and says so once', async () => {
@@ -555,7 +573,7 @@ describe('the wallpaper command as a real process', () => {
       throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
     }
 
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    const logFile = await newestRunLogPath(path.join(dataRoot, 'logs'))
     if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
     const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
     if (report === null) {
@@ -608,7 +626,7 @@ describe('the wallpaper command as a real process', () => {
       throw new Error(`the wallpaper command exited ${outcome.code}, not 0\n${outcome.output}`)
     }
 
-    const logFile = newestRunLogPath(path.join(dataRoot, 'logs'))
+    const logFile = await newestRunLogPath(path.join(dataRoot, 'logs'))
     if (logFile === null) throw new Error(`the Run wrote no log\n${outcome.output}`)
     const report = parseRunReport(fs.readFileSync(logFile, 'utf8'))
     if (report === null) {
@@ -872,7 +890,7 @@ describe('the Mirror as an archive (#186)', () => {
 
     // The state carried both old and new names forward, and nothing was moved
     // or deleted from the Mirror by the classification.
-    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    const state = await readGalleryState(path.join(imagesDir, '.gallery-state.json'))
     expect(state?.names).toEqual(
       [...WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)), retiredName].toSorted(),
     )
@@ -987,7 +1005,7 @@ describe('the Mirror as an archive: the owner assertion (#188)', () => {
     // The assertion is preserved unchanged through the Run's write, and the
     // files stay where they were: the assertion classifies, it does not move,
     // rename or hide them.
-    const state = readGalleryState(path.join(imagesDir, '.gallery-state.json'))
+    const state = await readGalleryState(path.join(imagesDir, '.gallery-state.json'))
     expect(state?.asserted).toEqual(assertedNames)
     expect(state?.names).toEqual(
       WALLPAPERS.map(wallpaper => wallpaperNameOf(wallpaper.path)).toSorted(),
@@ -1018,7 +1036,7 @@ describe('one Run per data directory (#182)', () => {
     await held.arrived
 
     const logsDir = path.join(dataRoot, 'logs')
-    const firstLog = newestRunLogPath(logsDir)
+    const firstLog = await newestRunLogPath(logsDir)
     if (firstLog === null) throw new Error('the held Run wrote no log')
     const firstLogText = fs.readFileSync(firstLog, 'utf8')
     const requestsBefore = [...stub.requests]
@@ -1126,7 +1144,7 @@ describe('one Run per data directory (#182)', () => {
     // verdict while that Run is still in flight.
     const checkOutcome = await runCommand(['check'], env, path.join(install, 'check-output.log'))
     expect(checkOutcome.output).toContain(
-      `Run log : ${newestRunLogPath(path.join(dataRoot, 'logs'))}`,
+      `Run log : ${await newestRunLogPath(path.join(dataRoot, 'logs'))}`,
     )
     expect(checkOutcome.output).toContain('Verdict : defect')
     expect(checkOutcome.output).toContain('Run report : MISSING')

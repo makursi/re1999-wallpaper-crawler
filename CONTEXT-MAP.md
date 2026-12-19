@@ -83,7 +83,7 @@
 | Gallery state (ids + names + asserted) + Mirror buckets | `src/core/gallery/gallery-state.ts` |
 | Analysis/report                                | `src/core/report/report.ts` |
 | Run log reader and verdict                     | `src/core/report/run-log.ts` |
-| Newest Run log and the file probe              | `src/core/run-log-file.ts` |
+| Newest Run log and the file probe              | `src/application/run-log-file.ts` |
 | The pipeline contract (types only)             | `src/core/pipeline/stage.ts` |
 | Orchestration (RunService)                     | `src/application/services/run.service.ts` |
 | The verdict's use case (VerdictService)        | `src/application/services/verdict.service.ts` |

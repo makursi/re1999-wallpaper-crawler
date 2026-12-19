@@ -20,13 +20,13 @@ import * as path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { createFileProbe, newestRunLogName } from '../../../src/application/run-log-file.js'
 import type { DownloadFetch, DownloadSite } from '../../../src/core/download/download.js'
 import { downloadBatch } from '../../../src/core/download/download.js'
 import { mergeGalleryStats } from '../../../src/core/gallery/gallery-state.js'
-import { createFileProbe, newestRunLogName } from '../../../src/core/run-log-file.js'
 import type { GalleryList } from '../../../src/core/source/re1999/gallery-schema.js'
 import { createLogger } from '../../../src/infrastructure/logging/logger.js'
-import { writeFileAtomically } from '../../../src/infrastructure/storage/atomic-write.js'
+import { archive } from '../../../src/infrastructure/storage/archive.js'
 import type { DataLayout } from '../../../src/infrastructure/storage/data-layout.js'
 import {
   DATA_LAYOUT_VERSION,
@@ -138,10 +138,11 @@ const fetchImpl: DownloadFetch = async () => ({
   // A JPEG as the write-time image check reads it (#181): the SOI head, a body
   // and the end-of-image marker. Any other bytes would be refused before the
   // atomic write, and this cycle is about what a committed download leaves.
-  arrayBuffer: async () =>
-    Uint8Array.from([
+  body: (async function* () {
+    yield Uint8Array.from([
       0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
-    ]).buffer,
+    ])
+  })(),
 })
 
 describe('a Run round trip over a temporary data directory', () => {
@@ -169,14 +170,14 @@ describe('a Run round trip over a temporary data directory', () => {
       logger,
       fetchImpl,
       // The real mechanism: step 4 below probes the file it created.
-      writeFile: writeFileAtomically,
+      writeFile: archive,
     })
     expect(outcomes[0]).toMatchObject({ kind: 'ok', filename: '1024_new.jpg' })
 
     // 3. The Gallery state write, and the same reader the check command uses.
     // A moved `images/.gallery-state.json` with `version: 1` still reads: the
     // migration moves the file, it does not reinterpret its contents.
-    expect(readGalleryState(data.galleryStateFile)?.runId).toBe('2026-10-20T00-00-00')
+    expect((await readGalleryState(data.galleryStateFile))?.runId).toBe('2026-10-20T00-00-00')
     const list: GalleryList = {
       total: 2,
       entries: [
@@ -189,17 +190,17 @@ describe('a Run round trip over a temporary data directory', () => {
       bytes: fs.statSync(path.join(data.imagesDir, name)).size,
     }))
     const { state } = mergeGalleryStats(
-      readGalleryState(data.galleryStateFile),
+      await readGalleryState(data.galleryStateFile),
       { list, diskFiles },
       '2026-10-21T00-00-00',
       '2026-10-21T00:10:00.000Z',
     )
-    writeGalleryState(data.galleryStateFile, state)
+    await writeGalleryState(data.galleryStateFile, state)
 
     // 4. The readers the check command's verdict depends on.
-    expect(newestRunLogName(data.logDir)).not.toBeNull()
-    expect(createFileProbe(data.imagesDir)('1024_new.jpg')).toBe(true)
-    expect(readGalleryState(data.galleryStateFile)?.runId).toBe('2026-10-21T00-00-00')
+    expect(await newestRunLogName(data.logDir)).not.toBeNull()
+    expect((await createFileProbe(data.imagesDir))('1024_new.jpg')).toBe(true)
+    expect((await readGalleryState(data.galleryStateFile))?.runId).toBe('2026-10-21T00-00-00')
 
     // The promise: every file that existed before still exists. Only the
     // Gallery state is rewritten (a state file, forward-only); everything else,

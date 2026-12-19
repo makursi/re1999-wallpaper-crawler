@@ -164,7 +164,7 @@ function serving(body: Uint8Array): DownloadFetch {
  * client, and the real atomic write on a temporary directory.
  */
 function mechanisms(fetchImpl: DownloadFetch): DownloadMechanisms {
-  return { site: SITE, fetchImpl, writeFile: writeFileAtomically }
+  return { site: SITE, fetchImpl, writeFile: testStore(writeFileAtomically) }
 }
 
 /**
@@ -393,10 +393,7 @@ describe('the download deadline (#179)', () => {
             get: (name: string) =>
               name.toLowerCase() === 'content-length' ? String(declared) : null,
           },
-          arrayBuffer: () =>
-            new Promise((_resolve, reject) => {
-              request.signal.addEventListener('abort', () => reject(request.signal.reason))
-            }),
+          body: stalledBody(request.signal),
         }
       }
 
@@ -446,10 +443,7 @@ describe('the download deadline (#179)', () => {
                   get: (name: string) =>
                     name.toLowerCase() === 'content-length' ? String(declared) : null,
                 },
-                arrayBuffer: () =>
-                  new Promise((_resolve, reject) => {
-                    request.signal.addEventListener('abort', () => reject(request.signal.reason))
-                  }),
+                body: stalledBody(request.signal),
               }),
             headerWait,
           )
@@ -727,12 +721,17 @@ describe('downloadOne', () => {
     const dir = scratch()
     const { fetchImpl, calls } = scripted(200)
     const writes: { file: string; payload: Buffer }[] = []
-    const writeFile: DownloadWrite = (file, payload) => {
+    const writeFile: TestWrite = (file, payload) => {
       writes.push({ file, payload: Buffer.from(payload) })
       throw new Error('ENOSPC: no space left on device')
     }
 
-    const outcome = await downloadOne(ASSET, { destDir: dir, site: SITE, fetchImpl, writeFile })
+    const outcome = await downloadOne(ASSET, {
+      destDir: dir,
+      site: SITE,
+      fetchImpl,
+      writeFile: testStore(writeFile),
+    })
 
     // The bytes and the final name reached the injected mechanism; the failure
     // is the mechanism's, not a second write of our own.
@@ -778,7 +777,7 @@ describe('the image check (#181)', () => {
     // hidden behind a fake that cannot succeed: today the HTML is committed, and
     // the test's point is that after the check the atomic write is never called.
     const writes: string[] = []
-    const writeFile: DownloadWrite = (file, payload) => {
+    const writeFile: TestWrite = (file, payload) => {
       writes.push(file)
       writeFileAtomically(file, payload)
     }
@@ -787,7 +786,7 @@ describe('the image check (#181)', () => {
       destDir: dir,
       site: SITE,
       fetchImpl,
-      writeFile,
+      writeFile: testStore(writeFile),
     })
 
     expect(first).toMatchObject({
@@ -817,7 +816,7 @@ describe('the image check (#181)', () => {
       downloadFile(`${CDN}/20260907/1012.jpg`, dest, {
         site: SITE,
         fetchImpl: serving(HTML_BODY),
-        writeFile: file => writes.push(file),
+        writeFile: testStore(file => writes.push(file)),
       }),
     ).rejects.toThrow(/not an image/)
 
@@ -939,7 +938,7 @@ describe('the image check (#181)', () => {
     fs.writeFileSync(dest, '')
     const repaired: string[] = []
     const writes: string[] = []
-    const writeFile: DownloadWrite = (file, payload) => {
+    const writeFile: TestWrite = (file, payload) => {
       writes.push(file)
       writeFileAtomically(file, payload)
     }
@@ -948,7 +947,7 @@ describe('the image check (#181)', () => {
       destDir: dir,
       site: SITE,
       fetchImpl: serving(Buffer.alloc(0)),
-      writeFile,
+      writeFile: testStore(writeFile),
       onRepair: name => repaired.push(name),
     })
 
@@ -998,7 +997,7 @@ describe('downloadBatch', () => {
       site: SITE,
       logger: capture,
       fetchImpl,
-      writeFile: writeFileAtomically,
+      writeFile: testStore(writeFileAtomically),
     })
 
     // The empty file was fetched (ok); the complete one was skipped and is not
@@ -1020,7 +1019,7 @@ describe('downloadBatch', () => {
       site: SITE,
       logger,
       fetchImpl,
-      writeFile: writeFileAtomically,
+      writeFile: testStore(writeFileAtomically),
     })
 
     expect(outcomes.map(outcome => outcome.kind)).toEqual(['ok', 'failed'])
@@ -1040,7 +1039,7 @@ describe('downloadBatch', () => {
         site: SITE,
         logger,
         fetchImpl: oneStalled('1012.jpg'),
-        writeFile: writeFileAtomically,
+        writeFile: testStore(writeFileAtomically),
       })
       await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
       await vi.advanceTimersByTimeAsync(MIN_DOWNLOAD_BUDGET_MS)
@@ -1059,4 +1058,50 @@ describe('downloadBatch', () => {
       expect(fs.readdirSync(dir)).toEqual(['1011.jpg'])
     })
   })
+})
+
+async function* stalledBody(signal: AbortSignal): AsyncGenerator<Uint8Array> {
+  yield await new Promise<Uint8Array>((_, reject) =>
+    signal.addEventListener('abort', () => reject(signal.reason)),
+  )
+}
+type TestWrite = (file: string, bytes: Uint8Array) => void
+function testStore(write: TestWrite): DownloadWrite {
+  return {
+    async size(file) {
+      return fs.statSync(file, { throwIfNoEntry: false })?.size ?? null
+    },
+    async open(file) {
+      const chunks: Uint8Array[] = []
+      return {
+        async append(chunk) {
+          chunks.push(chunk)
+        },
+        async commit() {
+          write(file, Buffer.concat(chunks))
+        },
+        async discard() {},
+      }
+    },
+  }
+}
+
+it('starts the third file while the first is blocked and returns listing order', async () => {
+  let release!: () => void
+  const wait = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const assets = [1, 2, 3].map(id => ({ id, url: CDN + '/' + id + '.jpg', filename: id + '.jpg' }))
+  const outcomes = await downloadBatch({
+    assets,
+    destDir: scratch(),
+    batchSize: 2,
+    logger: pino({ level: 'silent' }),
+    ...mechanisms(async url => {
+      if (url.endsWith('1.jpg')) await wait
+      if (url.endsWith('3.jpg')) release()
+      return new Response(JPEG_BODY)
+    }),
+  })
+  expect(outcomes.map(item => item.filename)).toEqual(['1.jpg', '2.jpg', '3.jpg'])
 })

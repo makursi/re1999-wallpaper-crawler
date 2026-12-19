@@ -76,7 +76,7 @@ function configFor(appRoot: string, dataRoot: string): LoadedConfig {
 function bootstrappedOf(config: LoadedConfig): Bootstrapped {
   return {
     config,
-    storage: { readGalleryState, writeGalleryState, mirrorSizeBytes: () => null },
+    storage: { readGalleryState, writeGalleryState, mirrorSizeBytes: async () => null },
     migrated: [],
   }
 }
@@ -128,9 +128,9 @@ function writeRunLog(
 }
 
 /** The Gallery state a finished Run leaves, naming that Run. */
-function writeState(config: LoadedConfig, runId: string): void {
+async function writeState(config: LoadedConfig, runId: string): Promise<void> {
   fs.mkdirSync(config.imagesDir, { recursive: true })
-  writeGalleryState(config.galleryStateFile, {
+  await writeGalleryState(config.galleryStateFile, {
     version: 1,
     ids: [1011, 1012],
     names: ['1011.jpg', '1012.jpg'],
@@ -141,17 +141,17 @@ function writeState(config: LoadedConfig, runId: string): void {
 }
 
 describe('VerdictService', () => {
-  it('reads the newest Run log and answers clean when its state and files agree', () => {
+  it('reads the newest Run log and answers clean when its state and files agree', async () => {
     const { config } = installation('verdict-clean-')
     // The older log is a Run that never reached its last step: reading it would
     // answer defect, so the clean answer proves the pick took the newer log.
     writeRunLog(config, OLDER_RUN_ID, null)
     writeRunLog(config, FIXTURE_RUN_ID, fixtureReport())
-    writeState(config, FIXTURE_RUN_ID)
+    await writeState(config, FIXTURE_RUN_ID)
     // The report claims 1012.jpg as new, so the probe must find it non-empty.
     fs.writeFileSync(path.join(config.imagesDir, '1012.jpg'), 'wallpaper')
 
-    const check = checkNewestRun(bootstrappedOf(config))
+    const check = await checkNewestRun(bootstrappedOf(config))
 
     expect(check.reading).toMatchObject({ kind: 'text' })
     if (check.reading.kind !== 'text') throw new Error('the newest Run log was not read')
@@ -169,7 +169,7 @@ describe('VerdictService', () => {
     })
   })
 
-  it('calls a routine Mirror gap explained, not a defect', () => {
+  it('calls a routine Mirror gap explained, not a defect', async () => {
     const { config } = installation('verdict-explained-')
     const report = fixtureReport()
     recordField(recordField(report, 'gallery'), 'mirror').extraOnDisk = {
@@ -178,10 +178,10 @@ describe('VerdictService', () => {
     }
     recordField(report, 'defects').mirrorGap = { missing: 0, extra: 2 }
     writeRunLog(config, FIXTURE_RUN_ID, report)
-    writeState(config, FIXTURE_RUN_ID)
+    await writeState(config, FIXTURE_RUN_ID)
     fs.writeFileSync(path.join(config.imagesDir, '1012.jpg'), 'wallpaper')
 
-    const check = checkNewestRun(bootstrappedOf(config))
+    const check = await checkNewestRun(bootstrappedOf(config))
 
     expect(check.verdict.verdict).toBe('explained')
     expect(check.verdict.explained).toEqual([{ kind: 'mirror-gap-extra', count: 2 }])
@@ -189,7 +189,7 @@ describe('VerdictService', () => {
     expect(check.verdict.unknownOnDisk).toEqual(['retired-a.jpg', 'retired-b.jpg'])
   })
 
-  it('answers clean when every extra on disk is a retired entry', () => {
+  it('answers clean when every extra on disk is a retired entry', async () => {
     const { config } = installation('verdict-retired-clean-')
     const report = fixtureReport()
     const mirror = recordField(recordField(report, 'gallery'), 'mirror')
@@ -199,21 +199,21 @@ describe('VerdictService', () => {
     mirror.retiredMissingFromDisk = { count: 0, files: [] }
     recordField(report, 'defects').mirrorGap = { missing: 0, extra: 1 }
     writeRunLog(config, FIXTURE_RUN_ID, report)
-    writeState(config, FIXTURE_RUN_ID)
+    await writeState(config, FIXTURE_RUN_ID)
     fs.writeFileSync(path.join(config.imagesDir, '1012.jpg'), 'wallpaper')
     fs.writeFileSync(path.join(config.imagesDir, '978_retired.jpg'), 'wallpaper')
 
-    const check = checkNewestRun(bootstrappedOf(config))
+    const check = await checkNewestRun(bootstrappedOf(config))
 
     expect(check.verdict.verdict).toBe('clean')
     expect(check.verdict.explained).toEqual([])
     expect(check.verdict.unknownOnDisk).toEqual([])
   })
 
-  it('answers defect with no report when the log directory holds no Run', () => {
+  it('answers defect with no report when the log directory holds no Run', async () => {
     const { config } = installation('verdict-none-')
 
-    const check = checkNewestRun(bootstrappedOf(config))
+    const check = await checkNewestRun(bootstrappedOf(config))
 
     expect(check.reading).toEqual({ kind: 'none' })
     expect(check.report).toBeNull()
@@ -227,15 +227,15 @@ describe('VerdictService', () => {
     })
   })
 
-  it('tells a lost report from a Run that never finished, using the log’s own name', () => {
+  it('tells a lost report from a Run that never finished, using the log’s own name', async () => {
     const { config } = installation('verdict-lost-report-')
     // The log stops before its last step; the Gallery state names this Run, so
     // the Run finished and only the report is lost — a defect in the log, and
     // the state match is the fact that says which failure this is.
     writeRunLog(config, FIXTURE_RUN_ID, null)
-    writeState(config, FIXTURE_RUN_ID)
+    await writeState(config, FIXTURE_RUN_ID)
 
-    const check = checkNewestRun(bootstrappedOf(config))
+    const check = await checkNewestRun(bootstrappedOf(config))
 
     expect(check.reading).toMatchObject({ kind: 'text' })
     expect(check.report).toBeNull()

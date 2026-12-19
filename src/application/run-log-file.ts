@@ -11,12 +11,13 @@
 // It lives at the `src/core/` root on purpose: `src/core/report/**` is pure and keeps the
 // filesystem out of the verdict; this module is where that reading happens.
 
-import * as fs from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 
-import type { FileProbe } from './report/run-log.js'
-import { logRunIdOf } from './report/run-log.js'
-import { isPresentWallpaperFile } from './wallpaper-url.js'
+import type { FileProbe } from '../core/report/run-log.js'
+import { logRunIdOf } from '../core/report/run-log.js'
+import { isPresentWallpaperFile } from '../core/wallpaper-url.js'
+import { readMirrorFiles } from '../infrastructure/storage/mirror-size.js'
 
 /**
  * The newest Run log's name in `dir`, or `null` when there is none.
@@ -31,10 +32,10 @@ import { isPresentWallpaperFile } from './wallpaper-url.js'
  * key. A directory that is not there holds no Runs, which is a reading and not
  * an error.
  */
-export function newestRunLogName(dir: string): string | null {
+export async function newestRunLogName(dir: string): Promise<string | null> {
   let names: string[]
   try {
-    names = fs.readdirSync(dir)
+    names = await readdir(dir)
   } catch {
     return null
   }
@@ -53,8 +54,8 @@ export function newestRunLogName(dir: string): string | null {
 }
 
 /** The newest Run log's whole path — the file the check command prints and reads. */
-export function newestRunLogPath(dir: string): string | null {
-  const name = newestRunLogName(dir)
+export async function newestRunLogPath(dir: string): Promise<string | null> {
+  const name = await newestRunLogName(dir)
   return name === null ? null : path.join(dir, name)
 }
 
@@ -66,15 +67,9 @@ export function newestRunLogPath(dir: string): string | null {
  * the rule: an empty file left by a failed write, or a hidden temporary name,
  * is not "the file arrived".
  */
-export function createFileProbe(imagesDir: string): FileProbe {
-  return filename => {
-    try {
-      return isPresentWallpaperFile({
-        name: filename,
-        bytes: fs.statSync(path.join(imagesDir, filename)).size,
-      })
-    } catch {
-      return false
-    }
-  }
+
+export async function createFileProbe(imagesDir: string): Promise<FileProbe> {
+  const files = (await readMirrorFiles(imagesDir)) ?? []
+  const present = new Set(files.filter(isPresentWallpaperFile).map(file => file.name))
+  return filename => present.has(filename)
 }

@@ -353,7 +353,7 @@ list carries the whole inventory, so a Run's URL set is complete by construction
 
 ### Download pipeline
 
-1. Download in parallel batches of `BATCH_SIZE`; skip files that are already
+1. Download with concurrency limited by `BATCH_SIZE`; skip files that are already
    complete — the final name exists and the file is non-empty (Content-hash
    skip). A 0-byte file is downloaded again. One attempt has one budget: the
    header phase is bounded by the 60 s floor and the body timer takes what

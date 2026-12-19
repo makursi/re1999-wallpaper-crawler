@@ -55,12 +55,15 @@ export type ImageCheck = { ok: true } | { ok: false; reason: string }
  * and were not cut short, within each format's tolerance.
  */
 export function checkImageBytes(bytes: Uint8Array): ImageCheck {
-  const format = formatOf(bytes)
+  return checkEdges(bytes, bytes, bytes.length)
+}
+function checkEdges(head: Uint8Array, tail: Uint8Array, size: number): ImageCheck {
+  const format = formatOf(head)
   if (format === null) {
     return { ok: false, reason: 'the head names no image format (JPEG, PNG, GIF or WebP)' }
   }
 
-  const refusal = tailRefusalOf(bytes, format)
+  const refusal = tailRefusalOf(tail, format, head, size)
   if (refusal === null) return { ok: true }
   return { ok: false, reason: refusal }
 }
@@ -86,7 +89,12 @@ function formatOf(bytes: Uint8Array): ImageFormat | null {
  * One message per rule, naming the marker and the window the operator can check
  * by hand.
  */
-function tailRefusalOf(bytes: Uint8Array, format: ImageFormat): string | null {
+function tailRefusalOf(
+  bytes: Uint8Array,
+  format: ImageFormat,
+  head: Uint8Array,
+  size: number,
+): string | null {
   switch (format) {
     case 'jpeg':
       return indexOfBytes(bytes, JPEG_END, bytes.length - JPEG_TAIL_WINDOW) === -1
@@ -103,7 +111,7 @@ function tailRefusalOf(bytes: Uint8Array, format: ImageFormat): string | null {
     case 'webp':
       // The RIFF length counts everything after its eight-byte header, so the
       // file's own length must be eight more than the declared value.
-      return declaredLengthOf(bytes) === bytes.length - 8
+      return declaredLengthOf(head) === size - 8
         ? null
         : "the WebP's RIFF length does not match its actual length"
     default: {
@@ -141,4 +149,25 @@ function indexOfBytes(bytes: Uint8Array, needle: readonly number[], from: number
     return i
   }
   return -1
+}
+
+// Copy the windows so a short view cannot retain an entire network buffer.
+export class ImageWindow {
+  private head = new Uint8Array(12)
+  private tail = new Uint8Array(JPEG_TAIL_WINDOW)
+  private size = 0
+  add(chunk: Uint8Array): void {
+    if (this.size < 12) this.head.set(chunk.subarray(0, 12 - this.size), this.size)
+    const end = chunk.subarray(-JPEG_TAIL_WINDOW)
+    this.tail.copyWithin(0, end.length)
+    this.tail.set(end, JPEG_TAIL_WINDOW - end.length)
+    this.size += chunk.length
+  }
+  check(): ImageCheck {
+    return checkEdges(
+      this.head.subarray(0, this.size),
+      this.tail.subarray(Math.max(0, JPEG_TAIL_WINDOW - this.size)),
+      this.size,
+    )
+  }
 }

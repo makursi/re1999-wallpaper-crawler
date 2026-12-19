@@ -11,24 +11,41 @@
 // this is not one of its edges. This module reads the directory and adds the
 // sizes of the names the rule accepts; it owns no naming rule of its own.
 
-import * as fs from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
+
+import { fileSize } from './archive.js'
 
 /**
  * Sum the bytes of the files in `imagesDir` whose name the predicate accepts.
  * `null` when the directory does not exist: a Run that never created a Mirror
  * has no size, and `0` would claim it did.
  */
-export function mirrorSizeBytes(
-  imagesDir: string,
-  isWallpaperFile: (name: string) => boolean,
-): number | null {
-  if (!fs.existsSync(imagesDir)) return null
 
-  let bytes = 0
-  for (const name of fs.readdirSync(imagesDir)) {
-    if (!isWallpaperFile(name)) continue
-    bytes += fs.statSync(path.join(imagesDir, name)).size
+export async function readMirrorFiles(dir: string) {
+  const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (!names) return null
+  const entries: { name: string; bytes: number | null }[] = []
+  let next = 0
+  async function scan(): Promise<void> {
+    while (next < names!.length) {
+      const index = next++
+      const name = names![index]
+      entries[index] = { name, bytes: await fileSize(path.join(dir, name)) }
+    }
   }
-  return bytes
+  await Promise.all(Array.from({ length: Math.min(names.length, 16) }, scan))
+  return entries
+}
+export async function mirrorSizeBytes(
+  dir: string,
+  accept: (name: string) => boolean,
+): Promise<number | null> {
+  const files = await readMirrorFiles(dir)
+  return (
+    files?.reduce((sum, file) => (accept(file.name) ? sum + (file.bytes ?? 0) : sum), 0) ?? null
+  )
 }
