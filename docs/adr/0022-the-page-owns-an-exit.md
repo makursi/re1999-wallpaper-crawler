@@ -1,5 +1,7 @@
 # The page owns an exit, and only the exit
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 ADR 0016 and ADR 0020 decided that the page has no stop control. The reason was
 sound at the time: the page is a view, a Run's truth is its log, and a button
 that claimed to stop a Run would either lie about what it stopped or need a

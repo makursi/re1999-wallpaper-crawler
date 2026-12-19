@@ -1,5 +1,7 @@
 # The page's design system is UnoCSS tokens, not a component library
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The page is the one thing in this repository a human looks at, and it had no
 design system at all: five components each carried a `<style scoped>` block,
 fonts were `system-ui, sans-serif`, and every colour was a literal chosen in

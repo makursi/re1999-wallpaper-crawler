@@ -170,9 +170,8 @@ remains of the budget derived from that length — a rate floor, a floor and a
 ceiling, and a flat cap when no length is declared — counted from the attempt's
 start; an abort is a `failed` outcome of class `timeout` (#179). A transient
 failure gets one more attempt (Transient retry, #180).
-The bytes are checked before they are written: a body whose head is not JPEG,
-PNG, GIF or WebP, or whose tail is cut short, is a `failed` outcome of class
-`not-an-image`, and the atomic write is never called (#181).
+Chunks go to a temporary file. Failed edge validation produces `not-an-image`
+before publication. Storage computes SHA-256 during the same pass.
 _Avoid_: fetching, saving
 
 **Download outcome**:
@@ -188,14 +187,10 @@ failure entries carry the class, and `failureGroups` groups by status when there
 is one and by class when there is not.
 _Avoid_: result, status
 
-**Content-hash skip**:
-Skipping a download because a complete file with the same name is already on
-disk: its final name exists and it holds at least one byte. CDN filenames embed
-a content hash, so same name means same content: a Wallpaper file only ever
-appears under its final name once its bytes are written, because Download hands
-them to the atomic write (#170–#171). A 0-byte file is therefore not skipped; it
-is downloaded again (#172).
-_Avoid_: dedup, existing-file check
+**Existing-file skip**:
+A non-empty file under the expected final name skips the network request.
+The filename is a lookup key. Only a deep check compares local bytes to the
+saved digest. A zero-byte file is downloaded again.
 
 **Transient retry**:
 The one more attempt a download makes after a transient failure: a 403, any 5xx,
@@ -304,72 +299,24 @@ The program root's `data/` child — the checkout's own `data/`, or
 (`images/`), the Run logs (`logs/`) and the user's `user.env`, and `layout.json`
 is the layout's version marker. The program neither creates nor reads a thumbnail
 cache, and a `cache/` an earlier version left behind is left exactly where it is,
-unread and undeleted. The program only reads and writes inside the data directory
-and never deletes; moving or removing it is the owner's act
-(docs/adr/0019, docs/adr/0025).
+unread and undeleted. Configured paths can redirect images or logs.
+Runs retain archived images even after retirement (ADR 0027).
 _Avoid_: storage, workspace, user folder
 
-**Complete file**:
-The state a Wallpaper file is in when its final name exists and it is non-empty.
-That is the one meaning of presence (#172): the content-hash skip, the Mirror
-readings and the check command's file probe all demand it, so a 0-byte file is
-absent.
-Since #181 a new download is checked before it is committed — the bytes must be
-a complete image — but a file already on disk is not re-read: a non-empty
-truncated file an older version wrote is still "complete" to this program.
-Checking existing files is the open half (`docs/notes/bounded-downloads.md`,
-Open).
-_Avoid_: valid image, verified image, intact file (the write-time check reads a
-new download's bytes; presence does not)
+**Presence**:
+For download and reporting, a non-hidden, non-empty file is present.
+This is the historical meaning of “complete” in archive counts.
+
+**Integrity**:
+`check --deep` reads supported local images, checks the format and edges
+and compares SHA-256 with `.<filename>.sha256`. A structurally acceptable
+image without a digest remains unverified. The check reports missing originals,
+unreadable files, bad structure and digest mismatches independently of the
+Run verdict.
 
 **Partial file**:
-A file a write did not finish. It never carries a Wallpaper's name: an atomic
-write goes to a hidden temporary sibling named `.<final name>.<unique token>.part`
-and reaches the final name only through a rename, so a partial file waits under
-that temporary name, invisible to the Mirror's file list and size, for the owner
-to remove. The program never deletes it.
-_Avoid_: temp file, incomplete file, .part file (the suffix is one property of the
-name, not the term)
-
-## Architecture
-
-### The Gallery list is Discovery (the core principle)
-
-Discovery is one unauthenticated request: `POST` the site's picture-query
-endpoint with `{ current: 1, pageSize: 2000 }` and take every `pictureUrl`. The
-list carries the whole inventory, so a Run's URL set is complete by construction
-— no rendering, no scrolling, no network capture, no session (ADR 0018).
-
-### Discovery pipeline
-
-1. Ask the Gallery list (`src/core/source/re1999/gallery-client.ts`, one
-   implementation).
-2. Turn the list into the Run's Discovery (`src/core/discovery/discovery.ts`): the
-   deduplicated asset set (each with the Gallery's id, URL and file name), the
-   report's `discovery` block, and the Site asset check.
-3. A list failure is reported, never papered over: `gallerySourceUnavailable`,
-   `emptyResult`, no downloads, and Mirror readings and a Site asset check that
-   read "not checked" rather than clean.
-
-### Download pipeline
-
-1. Download with concurrency limited by `BATCH_SIZE`; skip files that are already
-   complete — the final name exists and the file is non-empty (Content-hash
-   skip). A 0-byte file is downloaded again. One attempt has one budget: the
-   header phase is bounded by the 60 s floor and the body timer takes what
-   remains of the budget derived from the declared length, counted from the
-   attempt's start; an abort is a `timeout` failure that leaves no file. No
-   session cookie is sent. A body that is not a complete image is a
-   `not-an-image` failure, refused before the atomic write (#181); a commit whose
-   write fails is a `write` failure.
-2. A transient failure — a 403, a 5xx, a rejected request or a timeout — gets
-   one more attempt immediately (Transient retry), at most two attempts per
-   download; only the 403 branch escalates to the full browser headers. A
-   permanent failure (a 404, a 410, any other 4xx, a body that is not an image,
-   a failed write) fails once, and the next Run is its retry.
-3. Summarize ok / skipped / failed + total size on disk, then refresh the
-   Gallery state from the same list: compare it with the Mirror and record the
-   ids and file names for the next Run.
+Storage stages writes in unique dot-prefixed `.part` files. Normal download
+cleanup removes the temporary file. An interrupted process can leave one.
 
 ## Gotchas
 

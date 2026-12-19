@@ -1,17 +1,5 @@
-// ── A download is committed only if it is an image (#181) ─────────
-//
-// A 200 is not a promise that the body is a Wallpaper: the CDN can answer an
-// error page or an interstitial with a success status, and a transfer can stop
-// after the first four bytes of a perfectly valid JPEG. Either would be
-// committed under a Wallpaper's name, and the content-hash skip would then
-// protect it for ever. This module reads the bytes Download already holds: the
-// head names the format (the four the Wallpaper-file extension list accepts)
-// and the tail proves the body was not cut short.
-//
-// No image library and no second runtime enter the program. The head is a table
-// of four signatures, and the tail is a byte search over the same buffer; on the
-// measured Mirror a head-and-tail pass over all 1095 files took 133 ms.
-//
+// A CDN error page can arrive with status 200. Check the signature and end
+// before publishing, since later Runs skip existing non-empty files.
 // The tail rules are tolerant on purpose, because a valid image that carries
 // trailing bytes must not be refused for ever — a refused download is tried
 // again on every later Run. Each window is the largest number of trailing bytes
@@ -40,7 +28,7 @@ const GIF_END = [0x3b] as const
 /**
  * How far the format's end marker may sit from the end of the bytes. The windows
  * are the tolerance a valid file carrying trailing bytes gets; they are also the
- * false-reject risk, written down in `docs/notes/bounded-downloads.md`.
+ * false-reject risk, written down in `docs/lessons.md`.
  */
 const JPEG_TAIL_WINDOW = 512
 const PNG_TAIL_WINDOW = 64

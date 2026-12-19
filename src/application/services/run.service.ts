@@ -6,7 +6,7 @@
 //
 //   1. Discovery — ask the site's own Gallery list and turn it into the Run's
 //      `ImageAsset` set (the request is the Run's Discovery, ADR 0018).
-//   2. Download — parallel batches into the Mirror, with the content-hash skip
+//   2. Download — bounded parallel downloads into the Mirror, with the existing-file skip
 //      (a complete file only) and the transient retry (one more attempt for a
 //      403, a 5xx, a rejected request or a timeout).
 //   3. Report — the Gallery state refresh, the report itself and one warning

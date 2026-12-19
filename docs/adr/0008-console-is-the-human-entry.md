@@ -1,5 +1,7 @@
 # The Console is the human entry point, and every CLI entry stays
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The repository owner scrapes by hand: a terminal, `pnpm save-wallpapers`, and
 twenty minutes of a headed Chrome window that must not be touched. The one
 capability a terminal genuinely cannot offer — setting the desktop wallpaper —

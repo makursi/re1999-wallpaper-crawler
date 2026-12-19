@@ -1,5 +1,7 @@
 # The Console brings this repository its first build artifact
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 This repository has never had a build step, and the crawler still does not:
 TypeScript is type-checked with `tsc --noEmit` and run directly by tsx, there is
 no `dist/` and no `build` script today, and ADR 0003 removed the emit
