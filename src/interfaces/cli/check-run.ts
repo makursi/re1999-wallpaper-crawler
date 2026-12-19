@@ -1,3 +1,4 @@
+import process from 'node:process'
 // ── wallpaper check: print the newest Run's verdict (#160) ──────────
 //
 // The `check` subcommand's entry, and glue: it starts the composition root,
@@ -9,9 +10,8 @@
 // Importing this module has no side effect: `check()` is the command, and
 // `scripts/wallpaper.ts` awaits it when it dispatches `check`.
 
-import process from 'node:process'
-
 import { bootstrapCheck } from '../../application/bootstrap.js'
+import { inspectArchive } from '../../application/services/integrity.service.js'
 import { checkNewestRun } from '../../application/services/verdict.service.js'
 import { printMigrations, reportFailure } from './entry.js'
 import { printVerdict } from './verdict.js'
@@ -27,9 +27,14 @@ export async function check(): Promise<void> {
     const bootstrap = bootstrapCheck()
     printMigrations(bootstrap.migrated, line => console.error(line))
 
-    const result = checkNewestRun(bootstrap)
+    const result = await checkNewestRun(bootstrap)
     printVerdict(result)
     process.exitCode = result.verdict.verdict === 'defect' ? 1 : 0
+    if (process.argv.slice(3).includes('--deep')) {
+      const report = await inspectArchive(bootstrap.config.imagesDir)
+      process.stdout.write('Deep check: ' + JSON.stringify(report) + '\n')
+      if (report.failed.length > 0) process.exitCode = 1
+    }
   } catch (error) {
     reportFailure(error)
   }

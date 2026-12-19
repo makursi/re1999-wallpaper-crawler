@@ -349,7 +349,7 @@ export function runReportRecordPresent(logText: string): boolean {
 // branch (ADR 0016).
 //
 // It lives here, in the pure layer, because two seams need the same answer: the
-// newest-log pick (`src/core/run-log-file.ts`) and the verdict's log-to-Run
+// newest-log pick (`src/application/run-log-file.ts`) and the verdict's log-to-Run
 // identification (`assessRun`'s `logRunId`), plus the tests. A pattern repeated
 // in the filesystem reader could drift from this one and make the pick and the
 // check command's verdict disagree about which file is a Run log.

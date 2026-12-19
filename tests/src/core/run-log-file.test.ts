@@ -1,7 +1,7 @@
 // ── The Run log directory, as the command reads it (B5) ─────────────
 //
 // The pick and the probe are the two facts the check command reads out of the Run log
-// directory; they are extracted into `src/core/run-log-file.ts` so the command's
+// directory; they are extracted into `src/application/run-log-file.ts` so the command's
 // reader cannot drift from the verified one. The check command's own printed output
 // was diffed byte for byte by hand when the extraction landed, so what these pin
 // is the two decisions themselves: ordering by the name's runId across both
@@ -18,7 +18,7 @@ import {
   createFileProbe,
   newestRunLogName,
   newestRunLogPath,
-} from '../../../src/core/run-log-file.js'
+} from '../../../src/application/run-log-file.js'
 
 const roots: string[] = []
 
@@ -33,7 +33,7 @@ function scratch(prefix: string): string {
 }
 
 describe('newestRunLogName', () => {
-  it('picks the newest runId, never the most recently written file', () => {
+  it('picks the newest runId, never the most recently written file', async () => {
     const dir = scratch('run-log-file-')
     const older = path.join(dir, 'run-2026-09-15T09-36-50.jsonl')
     const newest = path.join(dir, 'run-2026-10-18T01-03-31.jsonl')
@@ -43,11 +43,11 @@ describe('newestRunLogName', () => {
     const past = new Date(Date.now() - 3_600_000)
     fs.utimesSync(newest, past, past)
 
-    expect(newestRunLogName(dir)).toBe('run-2026-10-18T01-03-31.jsonl')
-    expect(newestRunLogPath(dir)).toBe(newest)
+    expect(await newestRunLogName(dir)).toBe('run-2026-10-18T01-03-31.jsonl')
+    expect(await newestRunLogPath(dir)).toBe(newest)
   })
 
-  it('orders mixed prefixes by runId, not by the whole file name', () => {
+  it('orders mixed prefixes by runId, not by the whole file name', async () => {
     const dir = scratch('run-log-file-')
     // The trap this pick exists for: a plain string sort ranks every legacy
     // `save-wallpapers-…` after every new `run-…` (`s` > `r`), so the older
@@ -60,38 +60,40 @@ describe('newestRunLogName', () => {
     const past = new Date(Date.now() - 3_600_000)
     fs.utimesSync(newNewest, past, past)
 
-    expect(newestRunLogName(dir)).toBe('run-2026-10-18T01-03-31.jsonl')
-    expect(newestRunLogPath(dir)).toBe(newNewest)
+    expect(await newestRunLogName(dir)).toBe('run-2026-10-18T01-03-31.jsonl')
+    expect(await newestRunLogPath(dir)).toBe(newNewest)
   })
 
-  it('still reads a directory that holds only legacy-named logs', () => {
+  it('still reads a directory that holds only legacy-named logs', async () => {
     const dir = scratch('run-log-file-')
     fs.writeFileSync(path.join(dir, 'save-wallpapers-2026-09-15T09-36-50.jsonl'), '{}\n')
     fs.writeFileSync(path.join(dir, 'save-wallpapers-2026-10-18T01-03-31.jsonl'), '{}\n')
 
-    expect(newestRunLogName(dir)).toBe('save-wallpapers-2026-10-18T01-03-31.jsonl')
-    expect(newestRunLogPath(dir)).toBe(path.join(dir, 'save-wallpapers-2026-10-18T01-03-31.jsonl'))
+    expect(await newestRunLogName(dir)).toBe('save-wallpapers-2026-10-18T01-03-31.jsonl')
+    expect(await newestRunLogPath(dir)).toBe(
+      path.join(dir, 'save-wallpapers-2026-10-18T01-03-31.jsonl'),
+    )
   })
 
-  it('ignores files that are not Run logs, and a directory that is not there', () => {
+  it('ignores files that are not Run logs, and a directory that is not there', async () => {
     const dir = scratch('run-log-file-')
     fs.writeFileSync(path.join(dir, 'notes.jsonl'), '{}\n')
     fs.writeFileSync(path.join(dir, 'run-2026-10-18T01-03-31.jsonl.bak'), '{}\n')
     fs.writeFileSync(path.join(dir, 'save-wallpapers-x.jsonl.bak'), '{}\n')
 
-    expect(newestRunLogName(dir)).toBeNull()
-    expect(newestRunLogPath(dir)).toBeNull()
-    expect(newestRunLogName(path.join(dir, 'not-here'))).toBeNull()
-    expect(newestRunLogPath(path.join(dir, 'not-here'))).toBeNull()
+    expect(await newestRunLogName(dir)).toBeNull()
+    expect(await newestRunLogPath(dir)).toBeNull()
+    expect(await newestRunLogName(path.join(dir, 'not-here'))).toBeNull()
+    expect(await newestRunLogPath(path.join(dir, 'not-here'))).toBeNull()
   })
 })
 
 describe('createFileProbe', () => {
-  it('counts a file only when it is on disk with a non-zero size', () => {
+  it('counts a file only when it is on disk with a non-zero size', async () => {
     const dir = scratch('run-log-file-probe-')
     fs.writeFileSync(path.join(dir, '1013_hash.jpg'), 'a')
     fs.writeFileSync(path.join(dir, '1014_empty.png'), '')
-    const probe = createFileProbe(dir)
+    const probe = await createFileProbe(dir)
 
     expect(probe('1013_hash.jpg')).toBe(true)
     // An empty file is the shape a failed download leaves: not "it arrived".

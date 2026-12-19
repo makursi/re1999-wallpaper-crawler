@@ -22,8 +22,7 @@
 // (`src/interfaces/cli/summary.ts`), and the Mirror's size — its one filesystem
 // fact — is the storage mechanism's, asked for by the entry after the Run.
 
-import * as fs from 'node:fs'
-import * as path from 'node:path'
+import { mkdir } from 'node:fs/promises'
 
 import type { Logger } from 'pino'
 
@@ -43,7 +42,7 @@ import { buildRunReport, classifyOutcomes } from '../../core/report/report.js'
 import type { GalleryFetch } from '../../core/source/re1999/gallery-client.js'
 import { fetchGalleryList } from '../../core/source/re1999/gallery-client.js'
 import type { GalleryList } from '../../core/source/re1999/gallery-schema.js'
-import type { WallpaperFileSighting } from '../../core/wallpaper-url.js'
+import { readMirrorFiles } from '../../infrastructure/storage/mirror-size.js'
 import type { LoadedConfig, RunBootstrap } from '../bootstrap.js'
 
 // A caller reaches the report's type through the service it calls, so an entry
@@ -138,7 +137,7 @@ const downloadStage: Stage<DownloadInput, DownloadOutcome[]> = {
   name: 'download',
   async run({ assets }, context) {
     context.logger.info('2. Downloading images...')
-    fs.mkdirSync(context.imagesDir, { recursive: true })
+    await mkdir(context.imagesDir, { recursive: true })
     return downloadBatch({
       assets,
       destDir: context.imagesDir,
@@ -169,39 +168,22 @@ interface ReportInput {
  * "present" means. An entry whose size cannot be read reads absent instead of
  * failing the report.
  */
-function refreshGalleryStats(
+async function refreshGalleryStats(
   context: RunContext,
   at: string,
   list: GalleryList | null,
-): GalleryStats {
-  const previous = context.galleryState.read()
+): Promise<GalleryStats> {
+  const previous = await context.galleryState.read()
   if (list === null) return unavailableGalleryStats(previous)
 
-  const diskFiles = readMirrorFiles(context.imagesDir)
+  const diskFiles = (await readMirrorFiles(context.imagesDir)) ?? []
   const { state, stats } = mergeGalleryStats(previous, { list, diskFiles }, context.meta.runId, at)
   try {
-    context.galleryState.write(state)
+    await context.galleryState.write(state)
   } catch (err: unknown) {
     context.logger.warn({ err: errorMessage(err) }, 'failed to persist gallery state')
   }
   return stats
-}
-
-/**
- * Every entry in the Mirror with its size, or none when the Mirror is not there.
- * An entry that vanishes or cannot be read between the listing and the stat
- * reads absent (`bytes: null`) instead of aborting the report: the Run log must
- * keep its `run_report`.
- */
-function readMirrorFiles(imagesDir: string): WallpaperFileSighting[] {
-  if (!fs.existsSync(imagesDir)) return []
-  return fs.readdirSync(imagesDir).map(name => {
-    try {
-      return { name, bytes: fs.statSync(path.join(imagesDir, name)).size }
-    } catch {
-      return { name, bytes: null }
-    }
-  })
 }
 
 /**
@@ -260,7 +242,7 @@ const reportStage: Stage<ReportInput, RunReport> = {
   async run({ discovery, outcomes }, context) {
     const finishedAt = new Date().toISOString()
     const metrics = classifyOutcomes(outcomes)
-    const gallery = refreshGalleryStats(context, finishedAt, discovery.list)
+    const gallery = await refreshGalleryStats(context, finishedAt, discovery.list)
     const report = buildRunReport(context.meta, finishedAt, {
       discovery: discovery.result.stats,
       metrics,

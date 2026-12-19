@@ -40,7 +40,7 @@ import type { HttpClient } from '../infrastructure/http/http.js'
 import { createHttpClient } from '../infrastructure/http/http.js'
 import type { Logger } from '../infrastructure/logging/logger.js'
 import { createLogger } from '../infrastructure/logging/logger.js'
-import { writeFileAtomically } from '../infrastructure/storage/atomic-write.js'
+import { archive } from '../infrastructure/storage/archive.js'
 import type { LegacyMove } from '../infrastructure/storage/data-layout.js'
 import { DataLayoutError, ensureDataLayout } from '../infrastructure/storage/data-layout.js'
 import {
@@ -57,14 +57,14 @@ import { claimRun } from '../infrastructure/storage/run-claim.js'
  * start-up step that returns its own value, so it is not part of this object.
  */
 export interface Storage {
-  readGalleryState: (file: string) => GalleryState | null
-  writeGalleryState: (file: string, state: GalleryState) => void
+  readGalleryState: (file: string) => Promise<GalleryState | null>
+  writeGalleryState: (file: string, state: GalleryState) => Promise<void>
   /**
    * The Mirror's total size in bytes, or `null` when there is no Mirror. Core's
    * Wallpaper-file rule is bound to it here, so the entry can ask for the number
    * without importing `core/` (`interfaces/` imports `application/` only).
    */
-  mirrorSizeBytes: (imagesDir: string) => number | null
+  mirrorSizeBytes: (imagesDir: string) => Promise<number | null>
 }
 
 /** What both entries receive: the configuration read once, the storage and the layout. */
@@ -150,7 +150,7 @@ export async function bootstrapRun(): Promise<RunBootstrap> {
       claim,
       logger: createLogger(bootstrapped.config.logDir, bootstrapped.config.logLevel),
       http: createHttpClient(),
-      writeFile: writeFileAtomically,
+      writeFile: archive,
     }
   } catch (error) {
     claim.release()

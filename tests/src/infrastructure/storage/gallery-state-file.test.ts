@@ -40,27 +40,27 @@ const state: GalleryState = {
 }
 
 describe('readGalleryState / writeGalleryState', () => {
-  it('round-trips through disk', () => {
+  it('round-trips through disk', async () => {
     const file = stateFile()
-    writeGalleryState(file, state)
-    expect(readGalleryState(file)).toEqual(state)
+    await writeGalleryState(file, state)
+    expect(await readGalleryState(file)).toEqual(state)
   })
 
-  it("round-trips the owner assertion in the owner's order", () => {
+  it("round-trips the owner assertion in the owner's order", async () => {
     const file = stateFile()
     const asserted: GalleryState = {
       ...state,
       asserted: ['1012.jpg', '1011.jpg'],
     }
 
-    writeGalleryState(file, asserted)
+    await writeGalleryState(file, asserted)
 
-    expect(readGalleryState(file)?.asserted).toEqual(['1012.jpg', '1011.jpg'])
+    expect((await readGalleryState(file))?.asserted).toEqual(['1012.jpg', '1011.jpg'])
   })
 
-  it('replaces an existing state file and leaves no temporary file beside it', () => {
+  it('replaces an existing state file and leaves no temporary file beside it', async () => {
     const file = stateFile()
-    writeGalleryState(file, state)
+    await writeGalleryState(file, state)
     const replaced: GalleryState = {
       ...state,
       ids: [1011, 1012, 1013],
@@ -69,20 +69,20 @@ describe('readGalleryState / writeGalleryState', () => {
       runId: 'run-2',
     }
 
-    writeGalleryState(file, replaced)
+    await writeGalleryState(file, replaced)
 
     // The second write replaced the first through the atomic mechanism: the
     // state reads back as the newer record, and the directory holds the state
     // file alone (a success consumes its temporary name).
-    expect(readGalleryState(file)).toEqual(replaced)
+    expect(await readGalleryState(file)).toEqual(replaced)
     expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)])
   })
 
-  it('treats a missing file as "no record yet"', () => {
-    expect(readGalleryState(stateFile())).toBeNull()
+  it('treats a missing file as "no record yet"', async () => {
+    expect(await readGalleryState(stateFile())).toBeNull()
   })
 
-  it('reads a state written before names existed as having none, with no version bump', () => {
+  it('reads a state written before names existed as having none, with no version bump', async () => {
     const file = stateFile()
     fs.writeFileSync(
       file,
@@ -95,7 +95,7 @@ describe('readGalleryState / writeGalleryState', () => {
       'utf8',
     )
 
-    expect(readGalleryState(file)).toEqual({
+    expect(await readGalleryState(file)).toEqual({
       version: 1,
       ids: [1011, 1012],
       names: [],
@@ -105,7 +105,7 @@ describe('readGalleryState / writeGalleryState', () => {
     })
   })
 
-  it('reads a state written before asserted existed as having none, with no version bump', () => {
+  it('reads a state written before asserted existed as having none, with no version bump', async () => {
     const file = stateFile()
     fs.writeFileSync(
       file,
@@ -119,7 +119,7 @@ describe('readGalleryState / writeGalleryState', () => {
       'utf8',
     )
 
-    expect(readGalleryState(file)).toEqual({
+    expect(await readGalleryState(file)).toEqual({
       version: 1,
       ids: [1011, 1012],
       names: ['1011.jpg', '1012.jpg'],
@@ -129,7 +129,7 @@ describe('readGalleryState / writeGalleryState', () => {
     })
   })
 
-  it('tolerates a corrupt, foreign or superseded file instead of throwing', () => {
+  it('tolerates a corrupt, foreign or superseded file instead of throwing', async () => {
     const file = stateFile()
     for (const contents of [
       'not json at all',
@@ -141,7 +141,7 @@ describe('readGalleryState / writeGalleryState', () => {
       JSON.stringify({ version: 2, ids: [1012] }),
     ]) {
       fs.writeFileSync(file, contents, 'utf8')
-      expect(readGalleryState(file)).toBeNull()
+      expect(await readGalleryState(file)).toBeNull()
     }
   })
 })

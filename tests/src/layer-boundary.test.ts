@@ -291,12 +291,12 @@ function edge(from: string, to: string): ModuleEdge {
 
 describe('the .js specifier resolution', () => {
   it('maps a .js specifier to the .ts file on disk', () => {
-    // A real specifier from the tree: the file it must name is `core/run-log-file.ts`.
+    // A real specifier from the tree: the file it must name is `application/run-log-file.ts`.
     const resolved = resolveSpecifier(
       'application/services/verdict.service.ts',
-      '../../core/run-log-file.js',
+      '../../application/run-log-file.js',
     )
-    expect(resolved).toBe('core/run-log-file.ts')
+    expect(resolved).toBe('application/run-log-file.ts')
     expect(
       fs.existsSync(path.join(SOURCE_ROOT, resolved)),
       `the resolver did not reach ${srcPath(resolved)} on disk`,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 // ── The atomic write: a final name means a completed write ──────────
 //
 // The one atomic write the storage mechanisms share: the payload goes to a
@@ -28,9 +29,8 @@
 // process — a killed process, a full disk, a throwing write. Power-loss
 // durability is a different failure mode, and this repository already deferred
 // it once on the same reasoning (ADR 0007's rejected `fsync: true`).
-
-import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
+import { writeFile, rename, rm } from 'node:fs/promises'
 import * as path from 'node:path'
 
 /** What a write commits: text (the state files) or bytes (a download). */
@@ -47,4 +47,14 @@ export function writeFileAtomically(file: string, payload: AtomicWritePayload): 
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.part`)
   fs.writeFileSync(temporary, payload)
   fs.renameSync(temporary, file)
+}
+
+export async function publishText(file: string, text: string): Promise<void> {
+  const temporary = path.join(path.dirname(file), '.' + randomUUID() + '.part')
+  try {
+    await writeFile(temporary, text, { flag: 'wx' })
+    await rename(temporary, file)
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }

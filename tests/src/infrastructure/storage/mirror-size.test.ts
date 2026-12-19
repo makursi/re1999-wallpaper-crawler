@@ -22,13 +22,13 @@ afterEach(() => {
 })
 
 describe('the Mirror size the summary prints', () => {
-  it('is null when there is no Mirror', () => {
+  it('is null when there is no Mirror', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-size-'))
     roots.push(root)
-    expect(mirrorSizeBytes(path.join(root, 'images'), isWallpaperFile)).toBeNull()
+    expect(await mirrorSizeBytes(path.join(root, 'images'), isWallpaperFile)).toBeNull()
   })
 
-  it('counts Wallpaper files only, not the state file or anything else on disk', () => {
+  it('counts Wallpaper files only, not the state file or anything else on disk', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-size-'))
     roots.push(root)
     const images = path.join(root, 'images')
@@ -40,10 +40,10 @@ describe('the Mirror size the summary prints', () => {
     fs.writeFileSync(path.join(images, '.gallery-state.json'), '{}')
     fs.writeFileSync(path.join(images, 'notes.txt'), 'do not count me')
 
-    expect(mirrorSizeBytes(images, isWallpaperFile)).toBe(15)
+    expect(await mirrorSizeBytes(images, isWallpaperFile)).toBe(15)
   })
 
-  it('does not count a partial file an interrupted write left behind', () => {
+  it('does not count a partial file an interrupted write left behind', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mirror-size-'))
     roots.push(root)
     const images = path.join(root, 'images')
@@ -56,6 +56,6 @@ describe('the Mirror size the summary prints', () => {
       'half a file',
     )
 
-    expect(mirrorSizeBytes(images, isWallpaperFile)).toBe(10)
+    expect(await mirrorSizeBytes(images, isWallpaperFile)).toBe(10)
   })
 })

@@ -31,7 +31,7 @@ export async function main(): Promise<void> {
       printMigrations(bootstrap.migrated, line => process.stdout.write(`${line}\n`))
 
       const report = await executeRun(bootstrap)
-      const mirrorBytes = bootstrap.storage.mirrorSizeBytes(bootstrap.config.imagesDir)
+      const mirrorBytes = await bootstrap.storage.mirrorSizeBytes(bootstrap.config.imagesDir)
       printSummary(bootstrap.logger, report, mirrorBytes)
     } finally {
       // Releasing before the process ends is the honest form; a crash or kill

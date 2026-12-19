@@ -57,7 +57,7 @@ function temporaryNamePattern(finalName: string): RegExp {
 }
 
 describe('writeFileAtomically', () => {
-  it('commits the payload under the final name and replaces an existing target', () => {
+  it('commits the payload under the final name and replaces an existing target', async () => {
     const file = destination('atomic-write-replace-')
 
     writeFileAtomically(file, 'first')
@@ -71,7 +71,7 @@ describe('writeFileAtomically', () => {
     expect(partialNamesIn(path.dirname(file))).toEqual([])
   })
 
-  it('leaves the final name untouched and the temporary file behind when the rename fails', () => {
+  it('leaves the final name untouched and the temporary file behind when the rename fails', async () => {
     const file = destination('atomic-write-failure-')
     // A directory under the final name makes the rename fail for real: no mock.
     fs.mkdirSync(file)
@@ -89,7 +89,7 @@ describe('writeFileAtomically', () => {
     ])
   })
 
-  it('commits nothing when the temporary write itself fails', () => {
+  it('commits nothing when the temporary write itself fails', async () => {
     const file = path.join(temporaryDirectory('atomic-write-missing-'), 'missing', '1012.jpg')
 
     expect(() => writeFileAtomically(file, 'payload')).toThrow(/ENOENT/)
@@ -100,7 +100,7 @@ describe('writeFileAtomically', () => {
     expect(fs.existsSync(file)).toBe(false)
   })
 
-  it('leaves an older regular file untouched when the write is rejected before the temporary file', () => {
+  it('leaves an older regular file untouched when the write is rejected before the temporary file', async () => {
     const file = destination('atomic-write-older-')
     fs.writeFileSync(file, 'older')
 
@@ -124,7 +124,7 @@ describe('writeFileAtomically', () => {
     expect(partialNamesIn(path.dirname(file))).toEqual([])
   })
 
-  it('cannot collide: two failed writes leave two distinct temporary names', () => {
+  it('cannot collide: two failed writes leave two distinct temporary names', async () => {
     const file = destination('atomic-write-collision-')
     fs.mkdirSync(file)
 
@@ -159,7 +159,7 @@ describe('the temporary file from the Mirror’s side', () => {
     return { directory, leftover }
   }
 
-  it('is invisible to the Mirror gap', () => {
+  it('is invisible to the Mirror gap', async () => {
     const { directory } = mirrorAfterFailedWrite('atomic-write-gap-')
     const list: GalleryList = {
       total: 1,
@@ -187,12 +187,12 @@ describe('the temporary file from the Mirror’s side', () => {
     })
   })
 
-  it('is not a Wallpaper file, so the Mirror size does not count it', () => {
+  it('is not a Wallpaper file, so the Mirror size does not count it', async () => {
     const { directory, leftover } = mirrorAfterFailedWrite('atomic-write-size-')
 
     expect(leftover.startsWith('.')).toBe(true)
     expect(isWallpaperFile(leftover)).toBe(false)
     // Only the complete 10-byte Wallpaper is counted; the partial file is not.
-    expect(mirrorSizeBytes(directory, isWallpaperFile)).toBe(10)
+    expect(await mirrorSizeBytes(directory, isWallpaperFile)).toBe(10)
   })
 })
