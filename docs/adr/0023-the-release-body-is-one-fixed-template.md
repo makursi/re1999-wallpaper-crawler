@@ -1,5 +1,7 @@
 # The release body is one fixed template, cut from the changelog
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 `CHANGELOG.md` is the one user-readable record, and a Release's body is the
 matching `## X.Y.Z` section cut out of it verbatim (#88). That left the body's
 *shape* to whoever wrote the release: 1.0.0 opened with a paragraph and then

@@ -45,8 +45,8 @@ A product document contains or points to all six:
 
 - The document carries no status version: the program is run from the
   repository, and there is no install, update, uninstall or release to describe.
-- `docs/notes/README.md` and `docs/adr/README.md` are indexes under their own
-  conventions, so these rules do not govern them.
+- `docs/adr/README.md` is an index under its own
+  conventions, so these rules do not govern it.
 - The document contract holds the commands the reader runs, the configuration
   line, the data locations, the tracker link and the retired words; the rest of
   the points stays a review rule.

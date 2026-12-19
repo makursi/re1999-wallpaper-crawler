@@ -1,5 +1,7 @@
 # Network-first capture for wallpaper discovery
 
+> Historical decision. See [ADR 0018](0018-discovery-is-the-gallery-list.md) for the replacement.
+
 We capture image URLs from network responses (`page.on("response")` matching
 `content-type: image/*`) rather than scanning the DOM. The DOM only drives
 scrolling, clicks, and hash injection. DOM-only counting was tried first and

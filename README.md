@@ -177,7 +177,7 @@ $env:RE1999_DATA_ROOT = 'D:\RE1999-Archive'
 在 [Issues](https://github.com/makursi/re1999-wallpaper-crawler/issues) 报告问题时，请附上执行的命令、`Run id`、检查结论和相关日志片段。提交前请隐去本机路径等私人信息。
 
 - [架构与测试](docs/agents/architecture.md) · [模块职责](CONTEXT-MAP.md) · [术语表](CONTEXT.md)
-- [设计决策](docs/adr/README.md) · [变更历史](HISTORY.md) · [贡献与验证流程](AGENTS.md)
+- [设计决策](docs/adr/README.md) · [维护经验与历史记录](docs/lessons.md) · [贡献与验证流程](AGENTS.md)
 
 ## 许可证
 

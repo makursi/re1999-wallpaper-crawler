@@ -1,5 +1,7 @@
 # The Console's HTTP surface routes with a library, and keeps its own identity
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The Console's service was one file of hand-written transport: method-and-path
 routing, the token / `Host` / `Origin` guard, four response shapes, the built
 page's markup rewrite, the stylesheet's `url()` rewrite, and the port fallback.

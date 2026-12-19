@@ -1,5 +1,7 @@
 # The page's type is three self-hosted OFL roles
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The page guards a wall of artwork and it rendered all of it in one face:
 `system-ui, sans-serif`, hard-coded in a component. The gallery it mirrors sets
 its `body` in Source Han Serif with a Didot-flavoured display word and a muted

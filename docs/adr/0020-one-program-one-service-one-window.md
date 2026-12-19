@@ -1,5 +1,7 @@
 # One program, one service, one window
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The portable package's whole interface is a double-click (#75). A second
 double-click therefore has to mean "bring the page back", never "start a second
 copy": two Consoles write the same Mirror and the same Run log directory, and

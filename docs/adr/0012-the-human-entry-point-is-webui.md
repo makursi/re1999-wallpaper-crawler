@@ -1,5 +1,7 @@
 # The human entry point is the `webui` command
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The repository has two audiences with two entry points. An agent types
 `save-wallpapers` and `check-run`, and those names are written into the runbook
 and the always-loaded instructions. A human types one command, and that command

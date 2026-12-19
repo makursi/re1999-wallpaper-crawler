@@ -1,5 +1,7 @@
 # The release is one portable zip, and an update replaces only the program directory
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 A player's whole interface is a downloaded zip and two double-clicks: `启动.bat`
 starts the program, `更新.bat` replaces it. Everything this repository decided
 about distribution follows from those two gestures, and the package's shape is

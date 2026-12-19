@@ -1,5 +1,7 @@
 # The interface speaks two languages, from a hand-rolled typed dictionary
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The page is this repository's human half, and it spoke one language. An audit on
 2026-10-19 counted 53 user-visible strings across the five SFCs and
 `web/index.html` — every one of them English — and the page's prose was not even

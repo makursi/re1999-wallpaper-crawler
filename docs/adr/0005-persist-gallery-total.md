@@ -1,4 +1,6 @@
 > **Superseded by ADR 0006 (2026-09-15).** The premise below — that no Run can
+
+> Historical decision. See [ADR 0006](0006-gallery-list-is-the-source.md) for the replacement.
 > count the gallery — held only while the number had to be inferred from the
 > rendered page. The site's own list endpoint answers it directly, so the
 > file-count proxy, its monotone `max` and this state file are gone. Kept as

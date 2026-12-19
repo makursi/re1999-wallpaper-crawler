@@ -27,7 +27,7 @@ export async function downloadOne(
   const filename = asset.filename || 'image'
   const dest = path.join(destDir, filename)
 
-  // The content-hash skip asks the one presence rule, not whether a name is
+  // The existing-file skip asks the one presence rule, not whether a name is
   // taken: a 0-byte file is downloaded again instead of being stepped over.
   const held = await writeFile.size(dest)
   if (isPresentWallpaperFile({ name: filename, bytes: held })) {
@@ -43,7 +43,7 @@ export async function downloadOne(
     if (bytes === null) throw new Error('Committed file unavailable')
     // An empty file was there and the fetched bytes filled it. A successful
     // attempt always carries an image's bytes — an empty or non-image body is
-    // refused before the write (#181) — so the empty-body shape `emptyFiles`
+    // refused before publication (#181) — so the empty-body shape `emptyFiles`
     // used to see is now a `not-an-image` failure instead.
     if (held === 0 && bytes > 0) onRepair?.(filename)
     return {

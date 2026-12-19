@@ -1,13 +1,4 @@
-# Branch reference: the Run log
-
-This file used to carry four lessons that had moved out of `AGENTS.md` and loaded
-on every turn. Three of them — the `createRequire` bundling banner, the Windows
-line-ending rule, and where the git hooks live — were about packaging, the build
-and Console boot, and were deleted when the work they guarded was deleted
-(#143–#148). Two lessons still apply: the Run log is written synchronously, and
-must stay that way; and its report closes the Run's typed events. A new lesson
-that only Run-log work needs belongs here, not in the always-loaded steering
-file.
+# Run log constraints
 
 ## The Run log is written synchronously, and must stay that way
 

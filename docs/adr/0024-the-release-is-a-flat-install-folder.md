@@ -1,5 +1,7 @@
 # The release is a flat install folder, and `npm start` is the program
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The portable package of ADR 0021 was a wrapper: a zip around `app\`, a bundled
 `node.exe`, two `.bat` launchers, an in-program updater and a manual. Every part
 of that wrapper existed to carry something the machine already had or could do

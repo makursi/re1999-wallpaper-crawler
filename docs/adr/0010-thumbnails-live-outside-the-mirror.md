@@ -1,5 +1,7 @@
 # Generate thumbnails outside the Mirror
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The Gallery list's payload carries no thumbnail — twelve flat fields per entry,
 of which `pictureUrl` is the only URL-valued one — and the CDN ignores resize
 parameters (three variants checked on 2026-10-18, each returning the full byte

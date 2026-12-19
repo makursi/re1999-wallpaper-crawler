@@ -1,5 +1,7 @@
 # The WebUI is the only human entry, and the command line belongs to agents
 
+> Historical decision. See [ADR 0025](0025-the-crawler-is-the-program.md) for the replacement.
+
 The repository is presented as two products with two doors, and the door a new
 user finds first is the wrong one. `README.md`'s quick start ends at a terminal
 command whose name reads like user-facing copy, while the one command that
